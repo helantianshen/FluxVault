@@ -74,12 +74,6 @@ if [[ ${#release[@]} == 0 && $mode != api ]]; then
     VITE_ADMIN_API_URL= VITE_PUBLIC_API_URL= npm --prefix "$root/apps/web" run build -- --outDir "$work/panel"
 fi
 
-if ! command -v python3 >/dev/null || { ! command -v nginx >/dev/null && [[ ! -x /usr/sbin/nginx ]]; }; then
-    command -v apt-get >/dev/null ||
-        { echo '请先用系统包管理器安装 Python 3 和 Nginx。' >&2; exit 1; }
-    "${elevate[@]}" apt-get update
-    "${elevate[@]}" apt-get install -y python3 nginx
-fi
 if [[ ${#release[@]} != 0 ]]; then
     args=(_release "$mode" "${release[@]:1}")
 else

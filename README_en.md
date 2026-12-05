@@ -6,7 +6,7 @@ FluxVault hosts files on Telegram, GitHub Releases, and S3-compatible storage. I
 
 ## Linux self-hosting
 
-Linux amd64 and arm64 are supported. Install systemd, Python 3.6 or later, and Nginx. If you are installing the API, prepare a Cloudflare D1 database with its migrations applied and an API token. For HTTPS, prepare a domain and certificate. [D1 setup and migrations](docs/specs/d1.md)
+The installer supports Linux amd64 and arm64 with systemd. It checks the environment and uses apt, dnf, or yum to install Python 3.6+ or Nginx if missing. If you are installing the API, prepare a Cloudflare D1 database with its migrations applied and an API token. For HTTPS, prepare a domain and certificate. [D1 setup and migrations](docs/specs/d1.md)
 
 Download directly from GitHub and run:
 

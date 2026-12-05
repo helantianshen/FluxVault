@@ -1,12 +1,62 @@
 #!/usr/bin/env bash
 """:"
-for python in python3 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python3.7 python3.6; do
-    if command -v "$python" >/dev/null && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 6))'; then
-        exec "$python" "$0" "$@"
-    fi
-done
-echo 'FluxVault 需要 Python 3.6 或更新版本。请安装 Python 3 后再运行。' >&2
-exit 1
+set -e
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+find_python() {
+    local candidate
+    for candidate in python3 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python3.7 python3.6; do
+        if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys, ssl; sys.exit(sys.version_info < (3, 6))' 2>/dev/null; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+python=$(find_python) || python=
+case "${1-}" in
+    ''|_release|_install)
+        if [[ ${EUID:-$(id -u)} != 0 ]]; then
+            echo '请以 root 运行，或使用 sudo bash fluxvault.sh。' >&2
+            exit 1
+        fi
+        if [[ ${1-} != _install && ! -t 0 ]]; then
+            echo '请在服务器的交互式终端运行安装程序。' >&2
+            exit 1
+        fi
+        if [[ $(uname -s) != Linux || ! -d /run/systemd/system ]] || ! command -v systemctl >/dev/null; then
+            echo 'FluxVault 需要运行 systemd 的 Linux 服务器。' >&2
+            exit 1
+        fi
+        if [[ ${1-} != _install ]]; then
+            case "$(uname -m)" in
+                x86_64|aarch64) ;;
+                *) echo '发行包支持 Linux amd64 和 arm64。' >&2; exit 1 ;;
+            esac
+        fi
+        packages=()
+        [[ -n $python ]] || packages+=(python3)
+        command -v nginx >/dev/null || packages+=(nginx)
+        if (( ${#packages[@]} )); then
+            printf '正在安装缺少的依赖：%s\n' "${packages[*]}"
+            if command -v apt-get >/dev/null; then
+                apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "${packages[@]}" ||
+                    { echo '依赖安装失败，请检查 apt 软件源。' >&2; exit 1; }
+            elif command -v dnf >/dev/null; then
+                dnf install -y "${packages[@]}" ||
+                    { echo '依赖安装失败，请检查 dnf 软件源。' >&2; exit 1; }
+            elif command -v yum >/dev/null; then
+                yum install -y "${packages[@]}" ||
+                    { echo '依赖安装失败，请检查 yum 软件源。' >&2; exit 1; }
+            else
+                echo '未找到支持的软件包管理器，请先安装 Python 3 和 Nginx。' >&2
+                exit 1
+            fi
+            python=$(find_python) || python=
+        fi
+        ;;
+esac
+[[ -n $python ]] || { echo '未找到可用的 Python 3.6+。请安装后重试。' >&2; exit 1; }
+exec "$python" "$0" "$@"
 ":"""
 
 import argparse

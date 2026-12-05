@@ -8,7 +8,7 @@
 
 ### Linux 自托管
 
-支持 Linux amd64 和 arm64，需要 systemd、Python 3.6+ 和 Nginx。安装 API 前准备已完成迁移的 Cloudflare D1 数据库和 API Token。使用 HTTPS 时，准备域名和证书。[D1 配置与迁移](docs/specs/d1.md)
+支持运行 systemd 的 Linux amd64 和 arm64。脚本先检查环境，并使用可用的 apt、dnf 或 yum 补装缺少的 Python 3.6+ 和 Nginx。安装 API 前准备已完成迁移的 Cloudflare D1 数据库和 API Token。使用 HTTPS 时，准备域名和证书。[D1 配置与迁移](docs/specs/d1.md)
 
 从 GitHub 直连下载并运行：
 

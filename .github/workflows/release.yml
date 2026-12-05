@@ -35,9 +35,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/fluxvault-release/fluxvault-linux-amd64.tar.gz" -C "$stage"
           cmp ./fluxvault.sh "$stage/fluxvault"
           LC_ALL=C "$stage/fluxvault-api" -help
-          sudo apt-get update
-          sudo apt-get install -y nginx
-          printf 'http://127.0.0.1:18781\n\n\n' | sudo python3 ./fluxvault.sh _install panel "$stage"
+          printf 'http://127.0.0.1:18781\n\n\n' | sudo bash ./fluxvault.sh _install panel "$stage"
           curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:18781/ | grep -F 'FluxVault'
           curl --fail --silent --show-error http://127.0.0.1:18781/fluxvault-config.js | grep -F 'globalThis.FLUXVAULT_CONFIG'
           sudo fluxvault status
@@ -61,7 +59,7 @@ jobs:
           runtime["urlopen"] = lambda *args, **kwargs: Response(payload)
           with tempfile.TemporaryDirectory() as tmp:
               path = Path(tmp) / "release"
-              release = ("v0.1.1", "https://example.com/fixture",
+          release = ("v0.0.0", "https://example.com/fixture",
                          hashlib.sha256(payload).hexdigest(), len(payload))
               installer["fetch_release"](release, {"mode": "direct"}, path)
               assert path.read_bytes() == payload
