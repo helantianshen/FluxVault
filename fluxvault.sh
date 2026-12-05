@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 """:"
-command -v python3 >/dev/null || { echo '请先安装 Python 3.9 或更新版本。' >&2; exit 1; }
-exec python3 "$0" "$@"
+for python in python3 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python3.7 python3.6; do
+    if command -v "$python" >/dev/null && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 6))'; then
+        exec "$python" "$0" "$@"
+    fi
+done
+echo 'FluxVault 需要 Python 3.6 或更新版本。请安装 Python 3 后再运行。' >&2
+exit 1
 ":"""
 
 import argparse
@@ -99,7 +104,7 @@ def release_info(tag):
     digest, size = asset.get("digest") or "", asset["size"]
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest) or not 0 < size <= MAX_RELEASE_BYTES:
         raise ValueError("GitHub 未提供有效的发行包 SHA-256 或文件大小。")
-    return actual, url, digest.removeprefix("sha256:"), size
+    return actual, url, digest[len("sha256:"):], size
 
 
 def fetch_release(release, source, target):
@@ -111,7 +116,7 @@ def fetch_release(release, source, target):
     with urlopen(Request(prefix + url, headers={"User-Agent": "FluxVault"}), timeout=40) as response, target.open("wb") as file:
         if urlsplit(response.geturl()).scheme != "https":
             raise ValueError("发行包下载地址必须使用 HTTPS。")
-        while chunk := response.read(256 * 1024):
+        for chunk in iter(lambda: response.read(256 * 1024), b""):
             total += len(chunk)
             if total > size:
                 raise ValueError("下载文件超过发行记录中的大小。")
@@ -155,6 +160,11 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def unlink_if_exists(path):
+    with contextlib.suppress(FileNotFoundError):
+        path.unlink()
+
+
 def atomic(path, data, mode=0o644, gid=-1):
     temp = None
     try:
@@ -168,7 +178,7 @@ def atomic(path, data, mode=0o644, gid=-1):
         temp.replace(path)
     finally:
         if temp is not None:
-            temp.unlink(missing_ok=True)
+            unlink_if_exists(temp)
 
 
 def json_bytes(value):
@@ -274,7 +284,7 @@ def render_nginx(state, api):
 
 
 def check_nginx():
-    result = subprocess.run(["nginx", "-T"], capture_output=True, text=True)
+    result = subprocess.run(["nginx", "-T"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
     if result.returncode or "conflicting server name" in result.stderr:
         raise RuntimeError(result.stderr.strip() or "Nginx 配置检查失败。")
     if f"# configuration file {SITE}:" not in result.stdout:
@@ -282,10 +292,11 @@ def check_nginx():
 
 
 def reload_nginx():
-    if subprocess.run(["systemctl", "is-active", "--quiet", "nginx"]).returncode == 0:
+    if active("nginx"):
         run("systemctl", "reload", "nginx")
     else:
-        run("systemctl", "enable", "--now", "nginx")
+        run("systemctl", "enable", "nginx")
+        run("systemctl", "start", "nginx")
 
 
 def ready(api):
@@ -341,7 +352,7 @@ def replace(undo, path, data, mode=0o644, gid=-1):
         old = path.read_bytes()
         undo.append(lambda: atomic(path, old, stat.st_mode & 0o777, stat.st_gid))
     else:
-        undo.append(lambda: path.unlink(missing_ok=True))
+        undo.append(lambda: unlink_if_exists(path))
     atomic(path, data, mode, gid)
 
 
@@ -487,7 +498,7 @@ def install(part, artifacts, release=None, state_override=None):
             grp.getgrnam("fluxvault")
         except KeyError:
             run("groupadd", "--system", "fluxvault")
-        if subprocess.run(["id", "-u", "fluxvault"], capture_output=True).returncode != 0:
+        if subprocess.run(["id", "-u", "fluxvault"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
             run("useradd", "--system", "--gid", "fluxvault", "--no-create-home", "--shell", "/usr/sbin/nologin", "fluxvault")
         os.chown(CONFIG, 0, grp.getgrnam("fluxvault").gr_gid)
         CONFIG.chmod(0o750)
@@ -717,7 +728,8 @@ def uninstall(part, state):
                 undo.append(lambda: run("systemctl", "start", SERVICE))
             if was_enabled:
                 undo.append(lambda: run("systemctl", "enable", SERVICE))
-            run("systemctl", "disable", "--now", SERVICE)
+            run("systemctl", "stop", SERVICE)
+            run("systemctl", "disable", SERVICE)
             undo.append(lambda: run("systemctl", "daemon-reload"))
             if UNIT.exists():
                 data = UNIT.read_bytes()
@@ -851,7 +863,7 @@ def main():
     parser = argparse.ArgumentParser(prog="fluxvault", description="安装和管理 Linux 上的 FluxVault API、面板与网关。")
     public_commands = ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop",
                        "logs", "config", "panel", "site", "telegram", "update", "source", "uninstall")
-    sub = parser.add_subparsers(dest="action", required=True, metavar="{" + ",".join(public_commands) + "}")
+    sub = parser.add_subparsers(dest="action", metavar="{" + ",".join(public_commands) + "}")
     for name in ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop"):
         sub.add_parser(name)
     logs = sub.add_parser("logs", help="查看 API 或面板网关日志")
@@ -903,7 +915,10 @@ def main():
                     return
                 print("请输入 0、1、2 或 3。")
         return
-    dispatch(parser.parse_args(), parser)
+    args = parser.parse_args()
+    if args.action is None:
+        parser.error("请在交互式终端运行，或用 --help 查看子命令。")
+    dispatch(args, parser)
 
 
 def dispatch(args, parser):

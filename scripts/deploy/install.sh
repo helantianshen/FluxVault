@@ -89,4 +89,4 @@ else
     args=(_install "$mode" "$work")
 fi
 "${elevate[@]}" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    python3 "$root/fluxvault.sh" "${args[@]}"
+    bash "$root/fluxvault.sh" "${args[@]}"

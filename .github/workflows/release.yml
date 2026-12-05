@@ -41,6 +41,34 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:18781/ | grep -F 'FluxVault'
           curl --fail --silent --show-error http://127.0.0.1:18781/fluxvault-config.js | grep -F 'globalThis.FLUXVAULT_CONFIG'
           sudo fluxvault status
+      - name: Verify Python 3.6 compatibility
+        run: |
+          docker run --rm -i -v "$PWD/fluxvault.sh:/fluxvault.sh:ro" python:3.6-slim python - <<'PY'
+          import hashlib
+          import io
+          from pathlib import Path
+          import runpy
+          import tempfile
+
+          installer = runpy.run_path("/fluxvault.sh")
+          runtime = installer["fetch_release"].__globals__
+          payload = b"release fixture"
+
+          class Response(io.BytesIO):
+              def geturl(self):
+                  return "https://example.com/fixture"
+
+          runtime["urlopen"] = lambda *args, **kwargs: Response(payload)
+          with tempfile.TemporaryDirectory() as tmp:
+              path = Path(tmp) / "release"
+              release = ("v0.1.1", "https://example.com/fixture",
+                         hashlib.sha256(payload).hexdigest(), len(payload))
+              installer["fetch_release"](release, {"mode": "direct"}, path)
+              assert path.read_bytes() == payload
+              installer["atomic"](path, b"updated")
+              assert path.read_bytes() == b"updated"
+          PY
+          docker run --rm -v "$PWD/fluxvault.sh:/fluxvault.sh:ro" python:3.6-slim bash /fluxvault.sh --help
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

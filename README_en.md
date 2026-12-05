@@ -6,27 +6,21 @@ FluxVault hosts files on Telegram, GitHub Releases, and S3-compatible storage. I
 
 ## Linux self-hosting
 
-Linux amd64 and arm64 are supported. Install systemd, Python 3.9 or later, and Nginx. If you are installing the API, prepare a Cloudflare D1 database with its migrations applied and an API token. For HTTPS, prepare a domain and certificate. [D1 setup and migrations](docs/specs/d1.md)
+Linux amd64 and arm64 are supported. Install systemd, Python 3.6 or later, and Nginx. If you are installing the API, prepare a Cloudflare D1 database with its migrations applied and an API token. For HTTPS, prepare a domain and certificate. [D1 setup and migrations](docs/specs/d1.md)
 
-Download directly from GitHub:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh
-```
-
-Or use the accelerated download:
+Download directly from GitHub and run:
 
 ```bash
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh
+curl -fsSL https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh && sudo bash fluxvault.sh
 ```
 
-Run the installer:
+Or download and run through the accelerator:
 
 ```bash
-sudo bash fluxvault.sh
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh && sudo bash fluxvault.sh
 ```
 
-Choose the panel, the API, or both, then select a release download source. For a split deployment, run the same script on each server and choose its component. Until a release package is available, build and install from a source checkout with `bash scripts/deploy/install.sh`.
+You can omit `sudo` when already running as root. Choose the panel, the API, or both, then select a release download source. For a split deployment, run the same script on each server and choose its component. To build and install from a source checkout, run `bash scripts/deploy/install.sh`.
 
 After installation, run `sudo fluxvault` from any directory, or simply `fluxvault` as root. The menu shows the installed versions, statuses, and addresses. Use it to update, start, stop, restart, configure, view logs, or uninstall. The settings menu lets you switch between direct, accelerated, and custom release downloads.
 

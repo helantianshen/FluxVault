@@ -8,27 +8,21 @@
 
 ### Linux 自托管
 
-支持 Linux amd64 和 arm64，需要 systemd、Python 3.9+ 和 Nginx。安装 API 前准备已完成迁移的 Cloudflare D1 数据库和 API Token。使用 HTTPS 时，准备域名和证书。[D1 配置与迁移](docs/specs/d1.md)
+支持 Linux amd64 和 arm64，需要 systemd、Python 3.6+ 和 Nginx。安装 API 前准备已完成迁移的 Cloudflare D1 数据库和 API Token。使用 HTTPS 时，准备域名和证书。[D1 配置与迁移](docs/specs/d1.md)
 
-从 GitHub 直连下载：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh
-```
-
-通过加速地址下载：
+从 GitHub 直连下载并运行：
 
 ```bash
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh
+curl -fsSL https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh && sudo bash fluxvault.sh
 ```
 
-下载后运行：
+通过加速地址下载并运行：
 
 ```bash
-sudo bash fluxvault.sh
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh && sudo bash fluxvault.sh
 ```
 
-在菜单中选择「只安装面板」「只安装 API」或「安装两者」，然后选择发行包下载源。分开部署时，两台服务器运行同一个脚本，各自选择所需组件。没有正式发行包时，可在源码目录运行 `bash scripts/deploy/install.sh`。
+已在 root 终端时可省略 `sudo`。在菜单中选择「只安装面板」「只安装 API」或「安装两者」，然后选择发行包下载源。分开部署时，两台服务器运行同一个脚本，各自选择所需组件。也可在源码目录运行 `bash scripts/deploy/install.sh`。
 
 安装后，在任意目录运行 `sudo fluxvault`，root 用户直接运行 `fluxvault`。菜单显示版本、状态和地址，提供更新、启停、重启、修改设置、日志和卸载。官方直连、默认加速和自定义加速在「修改设置 → 下载源」中切换。
 
