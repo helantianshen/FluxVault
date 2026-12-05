@@ -14,8 +14,10 @@ import {
   LogOut,
   FlaskConical,
   X,
+  UsersRound,
 } from "lucide-react";
 import { useAuth } from "../features/auth/auth";
+import { useConsoleUser } from "../features/auth/use-console-user";
 const FilesPage = lazy(() =>
   import("../features/files/files-page").then((module) => ({
     default: module.FilesPage,
@@ -38,14 +40,28 @@ const SettingsPage = lazy(() =>
 );
 import { useMediaQuery } from "../lib/use-media-query";
 import { LoadingState } from "../components/states";
+const UsersPage = lazy(() =>
+  import("../features/auth/users-page").then((module) => ({
+    default: module.UsersPage,
+  })),
+);
 const navigation = [
   { path: "/files", title: "文件", icon: Files },
   { path: "/instances", title: "存储实例", icon: Database },
   { path: "/keys", title: "API Key", icon: KeyRound },
+  { path: "/users", title: "用户管理", icon: UsersRound },
   { path: "/settings", title: "系统设置", icon: Settings2 },
 ];
 export function Layout() {
   const system = useSystem();
+  const { data: user, isPending: userPending } = useConsoleUser();
+  const admin = user?.role === "admin";
+  const managesUsers = admin && !user?.legacy;
+  const visibleNavigation = navigation.filter(({ path }) => {
+    if (path === "/users") return managesUsers;
+    if (path === "/instances" || path === "/keys") return admin;
+    return true;
+  });
   const mode = system.data?.mode;
   const environment =
     mode === "d1"
@@ -115,7 +131,7 @@ export function Layout() {
             </span>
           </div>
           <nav>
-            {navigation.map(({ path, title, icon: Icon }) => (
+            {visibleNavigation.map(({ path, title, icon: Icon }) => (
               <NavLink
                 key={path}
                 to={path}
@@ -158,7 +174,8 @@ export function Layout() {
             <div className="profile">
               <span className="avatar">A</span>
               <span>
-                Administrator<small>系统管理员</small>
+                {user?.username ?? "当前账号"}
+                <small>{admin ? "管理员" : "普通用户"}</small>
               </span>
               <button
                 className="icon-button"
@@ -206,8 +223,42 @@ export function Layout() {
               <Suspense fallback={<LoadingState />}>
                 <Routes location={location}>
                   <Route path="/files" element={<FilesPage />} />
-                  <Route path="/instances" element={<InstancesPage />} />
-                  <Route path="/keys" element={<KeysPage />} />
+                  <Route
+                    path="/instances"
+                    element={
+                      userPending ? (
+                        <LoadingState />
+                      ) : admin ? (
+                        <InstancesPage />
+                      ) : (
+                        <Navigate to="/files" replace />
+                      )
+                    }
+                  />
+                  <Route
+                    path="/keys"
+                    element={
+                      userPending ? (
+                        <LoadingState />
+                      ) : admin ? (
+                        <KeysPage />
+                      ) : (
+                        <Navigate to="/files" replace />
+                      )
+                    }
+                  />
+                  <Route
+                    path="/users"
+                    element={
+                      userPending ? (
+                        <LoadingState />
+                      ) : managesUsers ? (
+                        <UsersPage />
+                      ) : (
+                        <Navigate to="/files" replace />
+                      )
+                    }
+                  />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="*" element={<Navigate to="/files" replace />} />
                 </Routes>

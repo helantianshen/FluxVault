@@ -1,6 +1,6 @@
 # Cloudflare 部署
 
-2026-10-24 用户授权部署 Worker 与 Cloudflare Pages，复用远程 D1 `test`。不操作根域名，也不覆盖现有 `k-vault` 项目的部署。
+2026-10-24 用户授权部署 Worker 与 Cloudflare Pages，复用远程 D1 `test`。根域名及原站保留。
 
 ## 已部署资源
 
@@ -14,7 +14,7 @@ Worker 通过 Secret 保存 `JWT_SECRET` 和 Telegram 配置 `TG_ARCHIVE`；不�
 
 ## 当前域名与验收状态
 
-用户确认保留旧站 `vault.gyvv.top`（`k-vault`），FluxVault 前端使用 `https://fluxvault.gyvv.top`。Pages 已添加新自定义域名，Worker `ALLOWED_ORIGIN` 已更新并重新部署。用户已添加 `fluxvault` → `fluxvault-console.pages.dev` 的 CNAME。Cloudflare 已确认域名、verification 和证书 validation 均 active。直连正式域名 HTTPS 返回 200；首页标题、JS/CSS 与本地部署产物哈希匹配，`/settings` 返回同一应用入口和资源。当前 OAuth 没有 DNS 权限，未操作旧站记录。
+FluxVault 前端使用 `https://fluxvault.gyvv.top`。Pages 已添加新自定义域名，Worker `ALLOWED_ORIGIN` 已更新并重新部署。用户已添加 `fluxvault` → `fluxvault-console.pages.dev` 的 CNAME。Cloudflare 已确认域名、verification 和证书 validation 均 active。直连正式域名 HTTPS 返回 200；首页标题、JS/CSS 与本地部署产物哈希匹配，`/settings` 返回同一应用入口和资源。
 
 用户调整 API 挑战规则后，线上管理员登录和 system/files/instances/keys 均返回 200，系统报告 `worker-ts` / `d1`。交叉入口返回 404，Public API 未认证返回 401。新前端 Origin 的预检通过，旧站 Origin 不获准。Pages 默认域名首页返回 200 和预期 HTML。Python HTTP 客户端仍可能收到 Cloudflare 1010，curl 实际请求成功，不能将此客户端差异归因为应用故障。
 

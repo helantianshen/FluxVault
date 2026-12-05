@@ -5,7 +5,7 @@ import { acceptUpload } from "../../modules/storage/policy";
 import { instancesRepository } from "./instances";
 import { Database, databaseFailure } from "./client";
 type Row = Omit<VaultFile, "locator"> & { locatorJSON: string | null };
-const columns = `id,name,content_type AS contentType,size,instance_id AS instanceID,COALESCE(owner_key_id,'system') AS ownerID,visibility,state,locator_json AS locatorJSON,last_error AS lastError,created_at AS createdAt,updated_at AS updatedAt`;
+const columns = `id,name,content_type AS contentType,size,instance_id AS instanceID,COALESCE('user:' || owner_user_id,owner_key_id,'system') AS ownerID,visibility,state,locator_json AS locatorJSON,last_error AS lastError,created_at AS createdAt,updated_at AS updatedAt`;
 function decode(r: Row): VaultFile {
   try {
     const { locatorJSON, ...file } = r;
@@ -40,23 +40,27 @@ export function filesRepository(db: Database): FileRepository {
   }
   return {
     async createFile(f) {
-      const system = f.ownerID === "system";
+      const user = f.ownerID.startsWith("user:") ? f.ownerID.slice(5) : null;
+      const key = user || f.ownerID === "system" ? null : f.ownerID;
       const rows = await db.query<Row>(
-        `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_kind,visibility,state,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) ON CONFLICT(id) DO NOTHING RETURNING ${columns}`,
+        `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_user_id,owner_kind,visibility,state,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) AND (? IS NULL OR EXISTS(SELECT 1 FROM console_users WHERE id=? AND deleted_at IS NULL)) ON CONFLICT(id) DO NOTHING RETURNING ${columns}`,
         f.id,
         f.name,
         f.name.toLowerCase(),
         f.contentType,
         f.size,
         f.instanceID,
-        system ? null : f.ownerID,
-        system ? "system" : "api_key",
+        key,
+        user,
+        key ? "api_key" : "system",
         f.visibility,
         f.state,
         f.createdAt,
         f.updatedAt,
         f.instanceID,
         f.visibility,
+        user,
+        user,
       );
       if (rows.length) return;
       acceptUpload(
@@ -73,7 +77,14 @@ export function filesRepository(db: Database): FileRepository {
         ["state", f.state],
         ["visibility", f.visibility],
         ["instance_id", f.instanceID],
-        ["COALESCE(owner_key_id,'system')", f.ownerID],
+        [
+          "owner_key_id",
+          f.ownerID?.startsWith("user:") ? undefined : f.ownerID,
+        ],
+        [
+          "owner_user_id",
+          f.ownerID?.startsWith("user:") ? f.ownerID.slice(5) : undefined,
+        ],
       ]) {
         if (value) {
           clauses.push(`${column}=?`);

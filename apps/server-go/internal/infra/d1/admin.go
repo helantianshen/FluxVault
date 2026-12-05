@@ -20,6 +20,9 @@ func (r *adminRepository) FindAdministrator(ctx context.Context) (auth.Administr
 	if len(unfilled) > 0 {
 		return auth.Administrator{}, failure()
 	}
+	if _, err := query[struct{ ID string }](ctx, r.client, "SELECT id FROM console_users LIMIT 0"); err != nil {
+		return auth.Administrator{}, err
+	}
 	data, err := query[auth.Administrator](ctx, r.client, "SELECT username,password_hash FROM administrators WHERE id=1")
 	if err != nil {
 		return auth.Administrator{}, err
@@ -37,4 +40,51 @@ func (r *adminRepository) InitializeAdministrator(ctx context.Context, a auth.Ad
 		return auth.Administrator{}, err
 	}
 	return r.FindAdministrator(ctx)
+}
+
+func (r *adminRepository) ListUsers(ctx context.Context) ([]auth.User, error) {
+	return query[auth.User](ctx, r.client, "SELECT id,username,role FROM console_users WHERE deleted_at IS NULL ORDER BY username,id")
+}
+
+func (r *adminRepository) FindUser(ctx context.Context, value string, byName bool) (auth.User, error) {
+	column := "id"
+	if byName {
+		column = "username"
+	}
+	type row struct {
+		auth.User
+		Hash string `json:"password_hash"`
+	}
+	rows, err := query[row](ctx, r.client, "SELECT id,username,role,password_hash FROM console_users WHERE "+column+"=? AND deleted_at IS NULL", value)
+	if err != nil {
+		return auth.User{}, err
+	}
+	if len(rows) == 0 {
+		return auth.User{}, fault.NotFound()
+	}
+	user := rows[0].User
+	user.PasswordHash = rows[0].Hash
+	return user, nil
+}
+
+func (r *adminRepository) CreateUser(ctx context.Context, user auth.User) error {
+	rows, err := query[auth.User](ctx, r.client, "INSERT INTO console_users(id,username,role,password_hash) SELECT ?,?,?,? WHERE (SELECT count(*) FROM console_users WHERE deleted_at IS NULL) < 100 ON CONFLICT DO NOTHING RETURNING id", user.ID, user.Username, user.Role, user.PasswordHash)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return fault.New("conflict", "用户名已存在或账号数量已达上限")
+	}
+	return nil
+}
+
+func (r *adminRepository) DeleteUser(ctx context.Context, id string) error {
+	rows, err := query[auth.User](ctx, r.client, "UPDATE console_users SET deleted_at=?,password_hash='' WHERE id=? AND deleted_at IS NULL RETURNING id", now(), id)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return fault.NotFound()
+	}
+	return nil
 }

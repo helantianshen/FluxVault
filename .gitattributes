@@ -1,0 +1,3 @@
+scripts/deploy/*.sh text eol=lf
+/fluxvault.sh text eol=lf
+scripts/deploy/*.service text eol=lf

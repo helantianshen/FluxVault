@@ -14,4 +14,19 @@ type Administrator struct {
 type Repository interface {
 	FindAdministrator(context.Context) (Administrator, error)
 	InitializeAdministrator(context.Context, Administrator) (Administrator, error)
+	Users
+}
+
+type User struct {
+	ID           string `json:"id"`
+	Username     string `json:"username"`
+	Role         string `json:"role"`
+	PasswordHash string `json:"-"`
+}
+
+type Users interface {
+	ListUsers(context.Context) ([]User, error)
+	FindUser(context.Context, string, bool) (User, error)
+	CreateUser(context.Context, User) error
+	DeleteUser(context.Context, string) error
 }

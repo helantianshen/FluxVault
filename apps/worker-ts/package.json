@@ -14,11 +14,13 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1152.0",
+    "@cf-wasm/photon": "0.4.0",
     "@octokit/core": "7.0.8",
     "@smithy/fetch-http-handler": "5.8.0",
     "bcryptjs": "3.0.3",
     "grammy": "1.46.0",
     "hono": "4.13.13",
+    "image-size": "2.0.2",
     "jose": "6.2.12",
     "zod": "4.6.7"
   },

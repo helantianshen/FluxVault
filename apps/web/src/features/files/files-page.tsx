@@ -21,11 +21,31 @@ import { useMediaQuery } from "../../lib/use-media-query";
 import { useFiles } from "./queries";
 import { useInstances } from "../instances/queries";
 import { FileDetails } from "./file-details";
-import { FileIcon, FileBadge } from "./file-presentation";
+import { FileBadge } from "./file-presentation";
+import { FileThumbnail } from "./file-thumbnail";
 import { ProviderLabel } from "../instances/instance-presentation";
 import { UploadDialog } from "./upload-dialog";
 import { errorMessage, formatBytes, formatTime } from "../../lib/utils";
 import type { VaultFile } from "../../api/types";
+
+const fileViews = [
+  { value: "list", label: "列表" },
+  { value: "details", label: "详细" },
+  { value: "small", label: "小图标" },
+  { value: "large", label: "大图标" },
+] as const;
+type FileView = (typeof fileViews)[number]["value"];
+const viewKey = "fluxvault.file-view";
+
+function loadView(): FileView {
+  try {
+    const saved = localStorage.getItem(viewKey);
+    return fileViews.find((view) => view.value === saved)?.value ?? "details";
+  } catch {
+    return "details";
+  }
+}
+
 export function FilesPage() {
   const system = useSystem();
   const [search, setSearch] = useState("");
@@ -38,6 +58,7 @@ export function FilesPage() {
   const [detailClosed, setDetailClosed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [view, setView] = useState(loadView);
   const [noticeHidden, setNoticeHidden] = useState(
     () => sessionStorage.getItem("fluxvault.mock-notice") === "dismissed",
   );
@@ -225,6 +246,21 @@ export function FilesPage() {
         >
           <RefreshCw className={result.isFetching ? "refreshing" : ""} />
         </button>
+        <Select
+          label="文件显示方式"
+          value={view}
+          items={[...fileViews]}
+          onValueChange={(value) => {
+            const next = fileViews.find((item) => item.value === value);
+            if (!next) return;
+            setView(next.value);
+            try {
+              localStorage.setItem(viewKey, next.value);
+            } catch {
+              /* 浏览器禁用存储时仍可切换布局 */
+            }
+          }}
+        />
       </div>
       {result.isPending ? (
         <LoadingState />
@@ -240,62 +276,98 @@ export function FilesPage() {
           className={`file-workspace ${result.isPlaceholderData ? "is-refetching" : ""}`}
         >
           <div className="file-list">
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>文件名称</th>
-                    <th>存储实例</th>
-                    <th>状态</th>
-                    <th>大小</th>
-                    <th className="visibility-column">可见性</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.data.items.map((file) => (
-                    <tr
-                      key={file.id}
-                      className={selected?.id === file.id ? "selected" : ""}
-                    >
-                      <td>
-                        <button
-                          className="filename-button"
-                          aria-label={`查看 ${file.name} 详情`}
-                          onClick={() => choose(file)}
-                        >
-                          <FileIcon file={file} />
-                          <span>
-                            <span className="filename" title={file.name}>
-                              {file.name}
-                            </span>
-                            <span className="file-date">
-                              {formatTime(file.created_at)}
-                            </span>
-                          </span>
-                        </button>
-                      </td>
-                      <td>
-                        <ProviderLabel
-                          instance={instances.data?.items.find(
-                            (i) => i.id === file.instance_id,
-                          )}
-                        />
-                      </td>
-                      <td>
-                        <FileBadge file={file} />
-                      </td>
-                      <td className="mono">{formatBytes(file.size)}</td>
-                      <td className="visibility-cell">
-                        <span className="visibility">
-                          {file.visibility === "private" ? <Lock /> : <Globe />}
-                          {file.visibility === "private" ? "私有" : "公开"}
-                        </span>
-                      </td>
+            {view === "details" ? (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>文件名称</th>
+                      <th>存储实例</th>
+                      <th>状态</th>
+                      <th>大小</th>
+                      <th className="visibility-column">可见性</th>
                     </tr>
+                  </thead>
+                  <tbody>
+                    {result.data.items.map((file) => (
+                      <tr
+                        key={file.id}
+                        className={selected?.id === file.id ? "selected" : ""}
+                      >
+                        <td>
+                          <button
+                            className="filename-button"
+                            aria-label={`查看 ${file.name} 详情`}
+                            onClick={() => choose(file)}
+                          >
+                            <FileThumbnail file={file} />
+                            <span>
+                              <span className="filename" title={file.name}>
+                                {file.name}
+                              </span>
+                              <span className="file-date">
+                                {formatTime(file.created_at)}
+                              </span>
+                            </span>
+                          </button>
+                        </td>
+                        <td>
+                          <ProviderLabel
+                            instance={instances.data?.items.find(
+                              (i) => i.id === file.instance_id,
+                            )}
+                          />
+                        </td>
+                        <td>
+                          <FileBadge file={file} />
+                        </td>
+                        <td className="mono">{formatBytes(file.size)}</td>
+                        <td className="visibility-cell">
+                          <span className="visibility">
+                            {file.visibility === "private" ? (
+                              <Lock />
+                            ) : (
+                              <Globe />
+                            )}
+                            {file.visibility === "private" ? "私有" : "公开"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              result.data.items.length > 0 && (
+                <ul className={`file-view file-view-${view}`} aria-label="文件">
+                  {result.data.items.map((file) => (
+                    <li key={file.id}>
+                      <button
+                        type="button"
+                        className="file-tile"
+                        aria-label={`查看 ${file.name} 详情`}
+                        aria-pressed={
+                          selected?.id === file.id &&
+                          !detailClosed &&
+                          (!mobile || mobileOpen)
+                        }
+                        onClick={() => choose(file)}
+                      >
+                        <FileThumbnail file={file} />
+                        <span className="filename" title={file.name}>
+                          {file.name}
+                        </span>
+                        {view === "list" && (
+                          <span className="tile-size mono">
+                            {formatBytes(file.size)}
+                          </span>
+                        )}
+                      </button>
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </ul>
+              )
+            )}
             {result.data.items.length === 0 && (
               <EmptyState
                 title="没有匹配的文件"

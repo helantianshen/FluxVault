@@ -43,6 +43,37 @@ paths:
           $ref: '#/components/responses/Image'
         default:
           $ref: './admin.openapi.yaml#/components/responses/Error'
+  /api/v1/files/{id}/preview/{variant}:
+    get:
+      operationId: publicResizedPreview
+      summary: 获取公开缩略图或缩小后的详情预览
+      description: 权限及就绪状态检查与原预览一致。保留长宽比且不放大，GIF 只取静态画面。缩图输入支持 JPEG、PNG、GIF、WebP 和 BMP。
+      security:
+        - {}
+        - ApiKey: []
+      parameters:
+        - $ref: '#/components/parameters/FileID'
+        - $ref: '#/components/parameters/Variant'
+      responses:
+        '200':
+          $ref: '#/components/responses/ResizedImage'
+        default:
+          $ref: './public.openapi.yaml#/components/responses/Error'
+  /admin/v1/files/{id}/preview/{variant}:
+    get:
+      operationId: adminResizedPreview
+      summary: 管理员获取缩略图或缩小后的详情预览
+      description: 需要管理员 JWT。仅对 ready 文件生成缩图，权限及状态先于内部缓存检查。
+      security:
+        - AdminJWT: []
+      parameters:
+        - $ref: '#/components/parameters/FileID'
+        - $ref: '#/components/parameters/Variant'
+      responses:
+        '200':
+          $ref: '#/components/responses/ResizedImage'
+        default:
+          $ref: './admin.openapi.yaml#/components/responses/Error'
 components:
   securitySchemes:
     ApiKey:
@@ -59,7 +90,31 @@ components:
       required: true
       schema:
         type: string
+    Variant:
+      name: variant
+      in: path
+      required: true
+      description: thumbnail 最长边 160 像素，detail 最长边 960 像素。
+      schema:
+        type: string
+        enum: [thumbnail, detail]
   responses:
+    ResizedImage:
+      description: JPEG 或 PNG 缩图，客户端响应 no-store。输入超过 8 MiB 返回 413；图片不支持、无法解码或尺寸超限返回 422。
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
+      content:
+        image/jpeg:
+          schema:
+            type: string
+            format: binary
+        image/png:
+          schema:
+            type: string
+            format: binary
     Image:
       description: 根据真实签名返回 image/png、image/jpeg、image/gif、image/webp、image/avif 或 image/bmp。不支持或未知的签名为 422，超限为 413；损坏位图的解码失败由浏览器报告。
       headers:

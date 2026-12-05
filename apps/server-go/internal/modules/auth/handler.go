@@ -38,10 +38,49 @@ func (h *Handler) Login(c *gin.Context) {
 		httpx.Error(c, ErrLoginInput)
 		return
 	}
-	token, expiry, err := h.service.Login(input.Username, input.Password)
+	token, expiry, err := h.service.Login(c.Request.Context(), input.Username, input.Password)
 	if err != nil {
 		httpx.Error(c, err)
 		return
 	}
 	c.JSON(200, loginResponse{AccessToken: token, TokenType: "Bearer", ExpiresAt: expiry})
+}
+
+func (h *Handler) Me(c *gin.Context) {
+	c.JSON(200, c.MustGet("console_user"))
+}
+
+func (h *Handler) ListUsers(c *gin.Context) {
+	users, err := h.service.ListUsers(c.Request.Context())
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"items": users})
+}
+
+func (h *Handler) CreateUser(c *gin.Context) {
+	var input struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Role     string `json:"role"`
+	}
+	if !httpx.Decode(c, &input) {
+		return
+	}
+	user, err := h.service.CreateUser(c.Request.Context(), input.Username, input.Password, input.Role)
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.JSON(201, user)
+}
+
+func (h *Handler) DeleteUser(c *gin.Context) {
+	caller := c.MustGet("console_user").(User)
+	if err := h.service.DeleteUser(c.Request.Context(), caller.ID, c.Param("id")); err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.Status(204)
 }

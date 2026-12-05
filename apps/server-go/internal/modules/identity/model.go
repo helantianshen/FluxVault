@@ -7,6 +7,7 @@ import "time"
 // Principal 保存一次请求的管理员身份或 API Key 权限
 type Principal struct {
 	Admin  bool
+	UserID string
 	KeyID  string
 	Scopes []string
 }

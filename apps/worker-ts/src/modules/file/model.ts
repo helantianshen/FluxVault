@@ -42,4 +42,5 @@ export interface Upload {
 /** 图片转换端口，输出仅包含已识别且支持预览的位图 */
 export type ImagePreviewer = (
   body: ReadableStream<Uint8Array>,
+  edge: number,
 ) => Promise<{ bytes: Uint8Array; type: string }>;

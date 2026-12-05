@@ -1,0 +1,1 @@
+globalThis.FLUXVAULT_CONFIG = {};

@@ -72,13 +72,13 @@ export class Files {
     if (!hasScope(p, "read")) throw new Fault("forbidden", "需要 read 权限");
     return this.fileRepo.listFiles({
       ...filter,
-      ownerID: p.admin ? undefined : p.keyID,
+      ownerID: p.admin ? undefined : owner(p),
     });
   }
   /** 返回有权读取的文件，无权限时隐藏资源是否存在 */
   async get(p: Principal, id: string) {
     const file = await this.fileRepo.findFile(id);
-    if (!p.admin && (!hasScope(p, "read") || file.ownerID !== p.keyID))
+    if (!p.admin && (!hasScope(p, "read") || file.ownerID !== owner(p)))
       throw notFound();
     return file;
   }

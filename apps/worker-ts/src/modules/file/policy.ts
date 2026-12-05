@@ -1,5 +1,5 @@
 import { Fault, notFound } from "../../fault";
-import { hasScope } from "../identity/policy";
+import { hasScope, owner } from "../identity/policy";
 import type { Principal } from "../identity/model";
 import type { VaultFile } from "./model";
 export function validateName(name: string) {
@@ -15,10 +15,10 @@ export function validateName(name: string) {
 }
 export const canRead = (f: VaultFile, p: Principal) =>
   p.admin ||
-  f.visibility === "public" ||
-  (hasScope(p, "read") && f.ownerID === p.keyID);
+  (!p.userID && f.visibility === "public") ||
+  (hasScope(p, "read") && f.ownerID === owner(p));
 export const canDelete = (f: VaultFile, p: Principal) =>
-  p.admin || (hasScope(p, "delete") && f.ownerID === p.keyID);
+  p.admin || (hasScope(p, "delete") && f.ownerID === owner(p));
 export function downloadable(f: VaultFile, p: Principal) {
   if (!canRead(f, p)) throw notFound();
   if (f.state !== "ready") throw new Fault("conflict", "文件尚不可下载");

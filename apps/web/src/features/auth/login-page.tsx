@@ -8,12 +8,14 @@ import { useAuth } from "./auth";
 import { Button } from "../../components/ui/button";
 import type { LoginResult } from "../../api/types";
 import { errorMessage } from "../../lib/utils";
+import { ConnectionDialog } from "../settings/connection-dialog";
 const schema = z.object({
   username: z.string().min(1, "请输入用户名"),
   password: z.string().min(1, "请输入密码"),
 });
 export function LoginPage() {
-  const { client, login } = useAuth();
+  const { client, login, connection } = useAuth();
+  const [connectionOpen, setConnectionOpen] = useState(false);
   const [error, setError] = useState("");
   const [shake, setShake] = useState(0);
   const form = useForm<z.infer<typeof schema>>({
@@ -55,55 +57,75 @@ export function LoginPage() {
           <ShieldCheck />
         </div>
         <h1>登录管理台</h1>
-        <p>管理文件、存储实例和调用方权限。</p>
-        <form onSubmit={submit}>
-          <label className="field-label" htmlFor="username">
-            用户名
-          </label>
-          <input
-            id="username"
-            autoComplete="username"
-            {...form.register("username")}
-          />
-          <label className="field-label" htmlFor="password">
-            密码
-          </label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="current-password"
-            {...form.register("password")}
-          />
-          {(error ||
-            form.formState.errors.password ||
-            form.formState.errors.username) && (
-            <motion.p
-              key={shake}
-              className="form-error"
-              role="alert"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1, x: [0, -7, 7, -4, 4, 0] }}
-              transition={{ duration: 0.32, ease: "easeInOut" }}
+        <p>登录后访问你的文件工作区。</p>
+        {connection.admin ? (
+          <form onSubmit={submit}>
+            <label className="field-label" htmlFor="username">
+              用户名
+            </label>
+            <input
+              id="username"
+              autoComplete="username"
+              {...form.register("username")}
+            />
+            <label className="field-label" htmlFor="password">
+              密码
+            </label>
+            <input
+              id="password"
+              type="password"
+              autoComplete="current-password"
+              {...form.register("password")}
+            />
+            {(error ||
+              form.formState.errors.password ||
+              form.formState.errors.username) && (
+              <motion.p
+                key={shake}
+                className="form-error"
+                role="alert"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, x: [0, -7, 7, -4, 4, 0] }}
+                transition={{ duration: 0.32, ease: "easeInOut" }}
+              >
+                {error ||
+                  form.formState.errors.password?.message ||
+                  form.formState.errors.username?.message}
+              </motion.p>
+            )}
+            <Button
+              className="login-submit"
+              disabled={form.formState.isSubmitting}
+              type="submit"
             >
-              {error ||
-                form.formState.errors.password?.message ||
-                form.formState.errors.username?.message}
-            </motion.p>
+              {form.formState.isSubmitting && (
+                <span className="spinner" aria-hidden="true" />
+              )}
+              {form.formState.isSubmitting ? "正在登录…" : "进入工作空间"}
+              {!form.formState.isSubmitting && <ArrowRight />}
+            </Button>
+          </form>
+        ) : (
+          <p>先设置 API 地址，再登录管理台。</p>
+        )}
+        <div className="login-connection">
+          {connection.admin && (
+            <small className="mono break-all">{connection.admin}</small>
           )}
           <Button
-            className="login-submit"
+            variant={connection.admin ? "ghost" : "default"}
             disabled={form.formState.isSubmitting}
-            type="submit"
+            onClick={() => setConnectionOpen(true)}
           >
-            {form.formState.isSubmitting && (
-              <span className="spinner" aria-hidden="true" />
-            )}
-            {form.formState.isSubmitting ? "正在登录…" : "进入工作空间"}
-            {!form.formState.isSubmitting && <ArrowRight />}
+            {connection.admin ? "更改 API 连接" : "设置 API 连接"}
           </Button>
-        </form>
+        </div>
+        <ConnectionDialog
+          open={connectionOpen}
+          onOpenChange={setConnectionOpen}
+        />
         <p className="login-note">
-          登录有效期 12 小时。当前标签页刷新后保持登录，退出时清除会话。
+          当前标签页刷新后保持登录。会话过期后需要重新登录。
         </p>
       </motion.main>
       <motion.footer

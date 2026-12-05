@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import type { HTTPEnv } from "../../httpx/types";
-import { administrator } from "../identity/model";
+import { Fault } from "../../fault";
 import type { Keys } from "../identity/service";
 import type { AdminAuthenticator } from "./model";
 
@@ -10,9 +10,14 @@ const bearer = (header: string | undefined) =>
 
 /** 为管理入口和公共入口构造相互独立的认证链 */
 export function authMiddleware(auth: AdminAuthenticator, keys: Keys) {
-  const admin: MiddlewareHandler<HTTPEnv> = async (c, next) => {
-    await auth.verify(bearer(c.req.header("Authorization")));
-    c.set("principal", administrator);
+  const consoleSession: MiddlewareHandler<HTTPEnv> = async (c, next) => {
+    const user = await auth.verify(bearer(c.req.header("Authorization")));
+    c.set("consoleUser", user);
+    c.set("principal", {
+      admin: user.role === "admin",
+      userID: user.id,
+      scopes: [],
+    });
     await next();
   };
   const key: MiddlewareHandler<HTTPEnv> = async (c, next) => {
@@ -27,5 +32,10 @@ export function authMiddleware(auth: AdminAuthenticator, keys: Keys) {
     if (c.req.header("Authorization")) await key(c, next);
     else await next();
   };
-  return { admin, key, optionalKey };
+  return { consoleSession, key, optionalKey };
 }
+
+export const requireAdmin: MiddlewareHandler<HTTPEnv> = async (c, next) => {
+  if (!c.get("principal").admin) throw new Fault("forbidden", "需要管理员权限");
+  await next();
+};

@@ -50,6 +50,7 @@ export async function createPersistent(env: Bindings) {
         admin.username,
         admin.password_hash,
         env.JWT_SECRET,
+        repo,
       ),
       allowedOrigin: env.ALLOWED_ORIGIN,
     }),

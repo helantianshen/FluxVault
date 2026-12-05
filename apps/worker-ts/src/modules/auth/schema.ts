@@ -10,3 +10,17 @@ export const loginSchema = z.strictObject({
     .min(1)
     .refine((s) => bytes(s) <= 72),
 });
+
+export const userSchema = z.strictObject({
+  username: z
+    .string()
+    .trim()
+    .refine(
+      (value) =>
+        bytes(value) >= 1 && bytes(value) <= 120 && !/\p{Cc}/u.test(value),
+    ),
+  password: z
+    .string()
+    .refine((value) => bytes(value) >= 12 && bytes(value) <= 72),
+  role: z.enum(["admin", "member"]),
+});

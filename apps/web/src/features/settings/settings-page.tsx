@@ -1,10 +1,15 @@
 import { Info } from "lucide-react";
+import { useState } from "react";
 import { useSystem } from "./queries";
 import { LoadingState, ErrorState } from "../../components/states";
-import { API_URL } from "../../api/client";
+import { Button } from "../../components/ui/button";
+import { useAuth } from "../auth/auth";
+import { ConnectionDialog } from "./connection-dialog";
 import { errorMessage, formatBytes } from "../../lib/utils";
 export function SettingsPage() {
   const query = useSystem();
+  const { connection } = useAuth();
+  const [connectionOpen, setConnectionOpen] = useState(false);
   return (
     <>
       <div className="page-heading">
@@ -13,6 +18,26 @@ export function SettingsPage() {
           <p>查看当前服务的运行与认证配置。</p>
         </div>
       </div>
+      <section className="settings">
+        <h2>API 连接</h2>
+        <dl className="settings-list">
+          <div>
+            <dt>管理 API 地址</dt>
+            <dd className="mono break-all">{connection.admin}</dd>
+          </div>
+          <div>
+            <dt>公开 API 地址</dt>
+            <dd className="mono break-all">{connection.public || "未配置"}</dd>
+          </div>
+        </dl>
+        <Button variant="secondary" onClick={() => setConnectionOpen(true)}>
+          更改 API 连接
+        </Button>
+        <ConnectionDialog
+          open={connectionOpen}
+          onOpenChange={setConnectionOpen}
+        />
+      </section>
       {query.isPending ? (
         <LoadingState />
       ) : query.error ? (
@@ -57,9 +82,10 @@ export function SettingsPage() {
               </dd>
             </div>
             <div>
-              <dt>管理员登录</dt>
+              <dt>登录会话</dt>
               <dd>
-                12 小时有效<small>Token 仅保存在内存，刷新后重新登录</small>
+                面板账号
+                <small>当前标签页刷新后保持登录，直到会话过期或退出</small>
               </dd>
             </div>
             <div>
@@ -77,14 +103,10 @@ export function SettingsPage() {
               <dt>凭据管理</dt>
               <dd>环境变量 / Cloudflare Secret</dd>
             </div>
-            <div>
-              <dt>管理 API 地址</dt>
-              <dd className="mono break-all">{API_URL}</dd>
-            </div>
           </dl>
           <div className="inline-note">
             <Info />
-            运行配置由部署环境管理，此页面只展示配置状态。
+            初始管理员和存储凭据由 API 的部署环境管理。
           </div>
         </section>
       )}

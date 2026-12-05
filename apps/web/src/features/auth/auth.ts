@@ -1,6 +1,9 @@
 import { createContext, useContext } from "react";
 import type { ApiClient } from "../../api/client";
+import type { ApiConnection } from "../../api/connection";
 interface Auth {
+  connection: ApiConnection;
+  changeConnection: (connection: ApiConnection) => void;
   token: string | null;
   client: ApiClient;
   login: (token: string, expiresAt: string) => void;

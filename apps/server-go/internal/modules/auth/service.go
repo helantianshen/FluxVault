@@ -4,9 +4,12 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"time"
 
+	"fluxvault/server-go/internal/fault"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -17,6 +20,7 @@ type Service struct {
 	hash     []byte
 	secret   []byte
 	ttl      time.Duration
+	users    Users
 	mu       sync.Mutex
 	attempts int
 	window   time.Time
@@ -34,19 +38,20 @@ func NewService(username, password, secret string, ttl time.Duration) (*Service,
 		hash:     hash,
 		secret:   []byte(secret),
 		ttl:      ttl,
+		users:    &memoryUsers{values: make(map[string]User)},
 	}, nil
 }
 
 // NewServiceWithHash 复用持久化摘要，不在重启时重新生成或覆盖密码
-func NewServiceWithHash(username, hash, secret string, ttl time.Duration) (*Service, error) {
+func NewServiceWithHash(username, hash, secret string, ttl time.Duration, users Users) (*Service, error) {
 	if _, err := bcrypt.Cost([]byte(hash)); err != nil {
 		return nil, ErrCredentials
 	}
-	return &Service{username: username, hash: []byte(hash), secret: []byte(secret), ttl: ttl}, nil
+	return &Service{username: username, hash: []byte(hash), secret: []byte(secret), ttl: ttl, users: users}, nil
 }
 
 // Login 按一分钟窗口限制尝试次数，验证密码后签发含过期时间的管理员 JWT
-func (s *Service) Login(username, password string) (string, time.Time, error) {
+func (s *Service) Login(ctx context.Context, username, password string) (string, time.Time, error) {
 	// 登录尝试计数只在锁内更新，耗时密码验证不占用该锁
 	s.mu.Lock()
 	now := time.Now().UTC()
@@ -60,15 +65,26 @@ func (s *Service) Login(username, password string) (string, time.Time, error) {
 	if blocked {
 		return "", time.Time{}, ErrLoginRateLimit
 	}
-	valid := bcrypt.CompareHashAndPassword(s.hash, []byte(password)) == nil
-	if username != s.username || !valid {
+	hash := s.hash
+	known := username == s.username
+	var id string
+	if !known {
+		user, err := s.users.FindUser(ctx, username, true)
+		if err == nil {
+			id, hash, known = user.ID, []byte(user.PasswordHash), true
+		} else if !errors.Is(err, fault.ErrNotFound) {
+			return "", time.Time{}, err
+		}
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || !known {
 		return "", time.Time{}, ErrCredentials
 	}
 	// 令牌携带明确的签发者和受众，防止跨用途使用
 	expiry := now.Add(s.ttl)
 	claims := jwt.RegisteredClaims{
 		Issuer:    "fluxvault-admin",
-		Subject:   s.username,
+		Subject:   username,
+		ID:        id,
 		Audience:  jwt.ClaimStrings{"fluxvault-console"},
 		ExpiresAt: jwt.NewNumericDate(expiry),
 		IssuedAt:  jwt.NewNumericDate(now),
@@ -78,7 +94,7 @@ func (s *Service) Login(username, password string) (string, time.Time, error) {
 }
 
 // Verify 仅接受 HS256 和指定签发者、受众、管理员主题及有效过期时间
-func (s *Service) Verify(raw string) error {
+func (s *Service) Verify(ctx context.Context, raw string) (User, error) {
 	claims := &jwt.RegisteredClaims{}
 	token, err := jwt.ParseWithClaims(
 		raw,
@@ -91,8 +107,18 @@ func (s *Service) Verify(raw string) error {
 		jwt.WithAudience("fluxvault-console"),
 		jwt.WithExpirationRequired(),
 	)
-	if err != nil || !token.Valid || claims.Subject != s.username {
-		return ErrAdminSession
+	if err != nil || !token.Valid {
+		return User{}, ErrAdminSession
 	}
-	return nil
+	if claims.ID == "" && claims.Subject == s.username {
+		return User{ID: "root", Username: s.username, Role: "admin"}, nil
+	}
+	if claims.ID == "" {
+		return User{}, ErrAdminSession
+	}
+	user, err := s.users.FindUser(ctx, claims.ID, false)
+	if errors.Is(err, fault.ErrNotFound) || (err == nil && user.Username != claims.Subject) {
+		return User{}, ErrAdminSession
+	}
+	return user, err
 }

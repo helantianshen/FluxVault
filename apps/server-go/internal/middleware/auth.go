@@ -6,6 +6,7 @@ package middleware
 import (
 	"strings"
 
+	"fluxvault/server-go/internal/fault"
 	"fluxvault/server-go/internal/httpx"
 	"fluxvault/server-go/internal/modules/auth"
 	"fluxvault/server-go/internal/modules/identity"
@@ -24,13 +25,23 @@ func NewAuth(admin *auth.Service, keys *identity.Service) *Auth {
 	return &Auth{admin: admin, keys: keys}
 }
 
-// Admin 校验管理员 JWT，成功后写入管理员身份
-func (a *Auth) Admin(c *gin.Context) {
-	if err := a.admin.Verify(bearer(c)); err != nil {
+// Console 校验面板会话并设置请求身份。
+func (a *Auth) Console(c *gin.Context) {
+	user, err := a.admin.Verify(c.Request.Context(), bearer(c))
+	if err != nil {
 		httpx.Error(c, err)
 		return
 	}
-	c.Set("principal", identity.Principal{Admin: true})
+	c.Set("console_user", user)
+	c.Set("principal", identity.Principal{Admin: user.Role == "admin", UserID: user.ID})
+	c.Next()
+}
+
+func RequireAdmin(c *gin.Context) {
+	if !Principal(c).Admin {
+		httpx.Error(c, fault.New("forbidden", "需要管理员权限"))
+		return
+	}
 	c.Next()
 }
 

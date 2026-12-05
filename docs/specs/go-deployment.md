@@ -14,7 +14,17 @@ Go Native 与 Worker 使用相同的附件下载和图片预览行为。`/api/v1
 
 Go 监听 HTTP，HTTPS 由 Nginx 等网关终止。外部 HTTPS 请求经过网关成为发给 Go 的 HTTP 请求，Go 的正文响应经同一网关以 HTTPS 返回浏览器；外部 HTTP 访问也可独立工作。Go 的预览和下载响应不构造绝对 URL、不返回 Location，也不根据 `X-Forwarded-Proto` 改写 Provider URL，因此不存在回源协议导致的 HTTPS 降级跳转。
 
-管理台构建时设置**外部可访问地址**，不能填写网关内部的回源地址：
+管理台和 API 可以分别部署。运行 `npm --prefix apps/web run build`，将 `apps/web/dist` 发布到静态站点并配置 SPA 路由回退。Go API 单独编译和运行：
+
+```bash
+cd apps/server-go
+go build -o fluxvault-api ./cmd/server
+./fluxvault-api -config config.d1.local.yaml
+```
+
+在管理台登录页点击「设置 API 连接」，填写浏览器可访问的管理 API 和可选的公开 API 的完整地址。面板检查两个地址的接口响应后保存到当前浏览器。管理 API 更换后用目标服务的账号登录。已登录也可以在「系统设置 → API 连接」修改地址。Go 的 `allowed_origin`（Worker 的 `ALLOWED_ORIGIN`）需匹配面板站点的 origin。
+
+如果希望首次打开面板时预填部署地址，可以设置以下构建变量：
 
 ```bash
 VITE_ADMIN_API_URL=https://admin.example.com \
@@ -22,7 +32,7 @@ VITE_PUBLIC_API_URL=https://files.example.com \
 npm --prefix apps/web run build
 ```
 
-HTTP 部署同样可将两个值填为 `http://服务端IP:对应端口` 或 HTTP 域名。HTTPS 管理台应配置 HTTPS API，避免浏览器混合内容拦截。复制的公开链接保留 `VITE_PUBLIC_API_URL` 的协议；需要另一种协议时使用对应的外部 origin 构造相同 API 路径。Go 到 Telegram/GitHub 的请求仍使用官方 HTTPS；S3 使用实例 Secret 的 endpoint 协议，与浏览器访问协议无关。
+HTTP 部署同样可使用 `http://服务端IP:对应端口` 或 HTTP 域名。HTTPS 管理台应配置 HTTPS API。复制的公开链接使用当前设置的公开 API 地址，公开网关需转发 `/api/v1/`、`/s/` 和 `/p/`。Go 到 Telegram/GitHub 的请求使用官方 HTTPS；S3 使用实例 Secret 的 endpoint 协议。
 
 [Nginx 示例](../../config/nginx.example.conf) 同时监听 80 和 443，保留 Public/Admin 两个入口并通过 HTTP 回源；使用前替换域名和证书路径。`proxy_pass` 不带 URI 后缀，以保留原请求路径，参见 [Nginx 官方文档](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass)。网关不应启用绕过业务权限和状态检查的整页缓存。示例不是自动部署脚本。
 

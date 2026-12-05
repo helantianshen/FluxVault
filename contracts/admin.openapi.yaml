@@ -14,6 +14,88 @@ servers:
 security:
   - AdminJWT: []
 paths:
+  /admin/v1/auth/me:
+    get:
+      operationId: consoleCurrentUser
+      summary: 获取当前面板账号
+      responses:
+        '200':
+          description: 当前账号
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleUser'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/users:
+    get:
+      operationId: consoleListUsers
+      summary: 管理员列出面板账号
+      responses:
+        '200':
+          description: 账号列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ConsoleUser'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: consoleCreateUser
+      summary: 管理员添加面板账号
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password, role]
+              properties:
+                username:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                password:
+                  type: string
+                  minLength: 12
+                  maxLength: 72
+                  description: 长度按 UTF-8 字节限制。
+                  writeOnly: true
+                role:
+                  type: string
+                  enum: [admin, member]
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleUser'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/users/{id}:
+    delete:
+      operationId: consoleDeleteUser
+      summary: 管理员删除面板账号
+      description: 账号的会话失效，保留文件。初始管理员和当前登录账号不可删除。
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: 账号已删除
+        default:
+          $ref: '#/components/responses/Error'
   /admin/v1/files:
     get:
       operationId: adminListFiles
@@ -27,7 +109,7 @@ paths:
                 $ref: ./common.schemas.yaml#/components/schemas/FilePage
         default:
           $ref: "#/components/responses/Error"
-      description: 管理员可以列出所有文件。按创建时间倒序，同时间按 ID 倒序。参数不能重复或使用未声明字段。
+      description: 管理员可以列出所有文件，普通用户只列出自己的文件。按创建时间倒序，同时间按 ID 倒序。
       parameters:
         - name: q
           in: query
@@ -367,6 +449,18 @@ paths:
         - *a2
       description: 保持 Key ID 与状态，立即替换密钥哈希；旧密钥失效，不提供过渡期。已撤销的 Key 不允许轮换。
 components:
+  schemas:
+    ConsoleUser:
+      type: object
+      required: [id, username, role]
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+        role:
+          type: string
+          enum: [admin, member]
   securitySchemes:
     AdminJWT:
       type: http

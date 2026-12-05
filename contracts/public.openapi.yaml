@@ -14,6 +14,38 @@ servers:
 security:
   - ApiKey: []
 paths:
+  /s/{code}:
+    get:
+      operationId: publicDownloadShortLink
+      summary: 打开文件下载短链
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ShortCode'
+      responses:
+        '307':
+          description: 转至文件下载接口，由目标接口检查访问权限和文件状态。
+          headers:
+            Location:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Error'
+  /p/{code}:
+    get:
+      operationId: publicPreviewShortLink
+      summary: 打开图片预览短链
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ShortCode'
+      responses:
+        '307':
+          description: 转至缩小后的图片预览，由目标接口检查访问权限和文件状态。
+          headers:
+            Location:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/files:
     get:
       operationId: publicListFiles
@@ -202,6 +234,14 @@ paths:
         - {}
         - ApiKey: []
 components:
+  parameters:
+    ShortCode:
+      name: code
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{21}[AQgw]$'
   securitySchemes:
     ApiKey:
       type: http

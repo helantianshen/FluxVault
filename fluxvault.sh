@@ -1,0 +1,942 @@
+#!/usr/bin/env bash
+""":"
+command -v python3 >/dev/null || { echo '请先安装 Python 3.9 或更新版本。' >&2; exit 1; }
+exec python3 "$0" "$@"
+":"""
+
+import argparse
+import contextlib
+import fcntl
+import getpass
+import grp
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import unicodedata
+from urllib.parse import urlsplit
+from urllib.request import build_opener, ProxyHandler, Request, urlopen
+
+
+CONFIG = Path("/etc/fluxvault")
+APP = Path("/opt/fluxvault")
+PANEL = APP / "panel"
+STATE = CONFIG / "sites.json"
+API = CONFIG / "api.json"
+PROVIDERS = CONFIG / "providers.json"
+ENV = CONFIG / "providers.env"
+SITE = Path("/etc/nginx/conf.d/fluxvault.conf")
+UNIT = Path("/etc/systemd/system/fluxvault-api.service")
+CLI = Path("/usr/local/bin/fluxvault")
+SERVICE = "fluxvault-api.service"
+LOCAL = build_opener(ProxyHandler({}))
+REPO = "helantianshen/FluxVault"
+DEFAULT_PROXY = "https://gh-proxy.com/"
+MAX_RELEASE_BYTES = 100 * 1024 * 1024
+TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+
+
+def download_source(mode, prefix=None):
+    if mode == "custom":
+        url = urlsplit(prefix or "")
+        if (
+            url.scheme != "https" or not url.hostname or url.username or url.password
+            or url.query or url.fragment or not prefix.endswith("/")
+            or not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._~/-]*", prefix)
+        ):
+            raise ValueError("自定义加速需要 HTTPS 前缀并以 / 结尾，例如 https://mirror.example.com/")
+        return {"mode": mode, "prefix": prefix}
+    if prefix or mode not in ("direct", "fast"):
+        raise ValueError("请指定官方直连、默认加速或自定义加速。")
+    return {"mode": mode}
+
+
+def ask_source(current=None):
+    print("1) 官方直连  2) 默认加速  3) 自定义加速")
+    choices = {"1": "direct", "2": "fast", "3": "custom"}
+    while True:
+        choice = ask("下载源", {v: k for k, v in choices.items()}[(current or {"mode": "direct"})["mode"]])
+        if choice in choices:
+            mode = choices[choice]
+            prefix = ask("HTTPS 加速前缀", (current or {}).get("prefix", "")) if mode == "custom" else None
+            return download_source(mode, prefix)
+        print("请输入 1、2 或 3。")
+
+
+def release_info(tag):
+    if tag and not TAG.fullmatch(tag):
+        raise ValueError("版本格式为 v主版本.次版本.修订号。")
+    path = f"tags/{tag}" if tag else "latest"
+    req = Request(f"https://api.github.com/repos/{REPO}/releases/{path}", headers={
+        "Accept": "application/vnd.github+json", "User-Agent": "FluxVault",
+    })
+    try:
+        with urlopen(req, timeout=25) as response:
+            release = json.loads(response.read(2 * 1024 * 1024 + 1))
+    except OSError as error:
+        raise RuntimeError(f"无法从 GitHub 读取发行信息，请检查网络或确认版本已发布：{error}") from None
+    actual = release["tag_name"]
+    if not TAG.fullmatch(actual) or (tag and actual != tag) or release["draft"] or release["prerelease"]:
+        raise ValueError("该版本不是已发布的正式发行版。")
+    machine = os.uname().machine
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine)
+    if not arch:
+        raise ValueError(f"没有适用于 {machine} 的发行包。")
+    name = f"fluxvault-linux-{arch}.tar.gz"
+    asset = next((item for item in release["assets"] if item["name"] == name), None)
+    url = f"https://github.com/{REPO}/releases/download/{actual}/{name}"
+    if not asset or asset["browser_download_url"] != url:
+        raise ValueError(f"{actual} 缺少发行包 {name}。")
+    digest, size = asset.get("digest") or "", asset["size"]
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest) or not 0 < size <= MAX_RELEASE_BYTES:
+        raise ValueError("GitHub 未提供有效的发行包 SHA-256 或文件大小。")
+    return actual, url, digest.removeprefix("sha256:"), size
+
+
+def fetch_release(release, source, target):
+    _, url, expected, size = release
+    mode = source["mode"]
+    prefix = DEFAULT_PROXY if mode == "fast" else source.get("prefix", "")
+    digest = hashlib.sha256()
+    total = 0
+    with urlopen(Request(prefix + url, headers={"User-Agent": "FluxVault"}), timeout=40) as response, target.open("wb") as file:
+        if urlsplit(response.geturl()).scheme != "https":
+            raise ValueError("发行包下载地址必须使用 HTTPS。")
+        while chunk := response.read(256 * 1024):
+            total += len(chunk)
+            if total > size:
+                raise ValueError("下载文件超过发行记录中的大小。")
+            digest.update(chunk)
+            file.write(chunk)
+    if total != size or digest.hexdigest() != expected:
+        raise ValueError("发行包校验失败。没有应用任何更新。")
+
+
+def unpack_release(archive, destination):
+    required = {"fluxvault-api", "fluxvault", SERVICE, "panel/index.html", "panel/fluxvault-config.js"}
+    seen = set()
+    expanded = 0
+    with tarfile.open(archive, "r:gz") as bundle:
+        for member in bundle:
+            name = member.name
+            if (
+                name in seen or not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", name)
+                or any(piece in (".", "..") for piece in name.split("/"))
+                or not (name in required or name.startswith("panel/"))
+                or not member.isfile()
+            ):
+                raise ValueError("发行包含有无效路径或文件类型。")
+            seen.add(name)
+            expanded += member.size
+            if expanded > MAX_RELEASE_BYTES or len(seen) > 4096:
+                raise ValueError("发行包解压超过大小或数量限制。")
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.extractfile(member) as contents, target.open("xb") as file:
+                shutil.copyfileobj(contents, file)
+    if not required.issubset(seen):
+        raise ValueError("发行包缺少必需文件。")
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def atomic(path, data, mode=0o644, gid=-1):
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+            temp = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            if gid != -1:
+                os.fchown(handle.fileno(), -1, gid)
+        temp.replace(path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def origin(value):
+    value = value.strip()
+    if any(char.isspace() for char in value):
+        raise ValueError("站点地址不能包含空白字符。")
+    url = urlsplit(value)
+    if (
+        url.scheme not in ("http", "https")
+        or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?", url.netloc)
+        or not url.hostname
+        or (url.port is not None and not 1 <= url.port <= 65535)
+        or url.path not in ("", "/")
+        or "?" in value
+        or "#" in value
+    ):
+        raise ValueError("请输入完整的 HTTP(S) 域名或 IPv4 地址，可带端口，不含路径。")
+    port = url.port
+    default = 443 if url.scheme == "https" else 80
+    return f"{url.scheme}://{url.hostname}" + (f":{port}" if port and port != default else "")
+
+
+def cert_path(value):
+    if not re.fullmatch(r"/[A-Za-z0-9_./+-]+", value) or not Path(value).is_file():
+        raise ValueError("证书和私钥必须使用已存在的绝对文件路径。")
+    return value
+
+
+def address(value):
+    match = re.fullmatch(r"127\.0\.0\.1:([0-9]+)", value)
+    if not match or not 1 <= int(match[1]) <= 65535:
+        raise ValueError("脚本部署的 API 回源地址必须为 127.0.0.1:端口。")
+    return f"127.0.0.1:{int(match[1])}"
+
+
+def render_nginx(state, api):
+    sites = {}
+    roles = []
+    if state.get("panel"):
+        roles.append(("panel", state["panel"]))
+    if state.get("api"):
+        roles.extend((name, state["api"][name]) for name in ("admin", "public"))
+    for role, value in roles:
+        url = urlsplit(origin(value))
+        port = url.port or (443 if url.scheme == "https" else 80)
+        key = (url.hostname, port)
+        site = sites.setdefault(key, {"scheme": url.scheme, "roles": []})
+        if site["scheme"] != url.scheme:
+            raise ValueError("同一个监听端口不能混用 HTTP 和 HTTPS。")
+        site["roles"].append(role)
+    ports = {(port, site["scheme"]) for (_, port), site in sites.items()}
+    if len(ports) != len({port for port, _ in ports}):
+        raise ValueError("同一个监听端口不能混用 HTTP 和 HTTPS。")
+
+    sections = []
+    for (host, port), site in sites.items():
+        tls = site["scheme"] == "https"
+        lines = [
+            "server {", f"    listen {port}{' ssl' if tls else ''};",
+            f"    server_name {host};",
+            "    access_log /var/log/nginx/fluxvault-access.log;",
+            "    error_log /var/log/nginx/fluxvault-error.log;",
+            "    client_max_body_size 8m;",
+        ]
+        if tls:
+            pair = state.get("certificates", {}).get(host)
+            if not pair:
+                raise ValueError(f"缺少 {host} 的证书配置。")
+            lines.extend([f"    ssl_certificate {cert_path(pair[0])};",
+                          f"    ssl_certificate_key {cert_path(pair[1])};"])
+        for role, pattern in (
+            ("admin", "location ^~ /admin/v1/"),
+            ("public", "location ~ ^/(api/v1/|s/|p/)"),
+        ):
+            if role in site["roles"]:
+                upstream = address(api[f"{role}_address"])
+                lines.extend([
+                    f"    {pattern} {{",
+                    f"        proxy_pass http://{upstream};",
+                    "        proxy_set_header Host $http_host;",
+                    "        proxy_set_header X-Forwarded-Proto $scheme;",
+                    "        proxy_buffering off;",
+                    "        proxy_cache off;",
+                    "        proxy_read_timeout 130s;",
+                    "    }",
+                    f"    location = /_fluxvault/{role}-health {{ proxy_pass http://{upstream}/healthz; }}",
+                ])
+        if "panel" in site["roles"] and not state.get("panel_paused"):
+            lines.extend([
+                f"    root {PANEL};",
+                '    location = /fluxvault-config.js { add_header Cache-Control "no-store" always; try_files $uri =404; }',
+                '    location /assets/ { try_files $uri =404; }',
+                '    location / { try_files $uri /index.html; }',
+            ])
+        else:
+            lines.append("    location / { return 404; }")
+        sections.append("\n".join(lines + ["}"]))
+    return ("# FluxVault\n" + "\n\n".join(sections) + "\n").encode()
+
+
+def check_nginx():
+    result = subprocess.run(["nginx", "-T"], capture_output=True, text=True)
+    if result.returncode or "conflicting server name" in result.stderr:
+        raise RuntimeError(result.stderr.strip() or "Nginx 配置检查失败。")
+    if f"# configuration file {SITE}:" not in result.stdout:
+        raise RuntimeError(f"Nginx 主配置未加载 {SITE}。")
+
+
+def reload_nginx():
+    if subprocess.run(["systemctl", "is-active", "--quiet", "nginx"]).returncode == 0:
+        run("systemctl", "reload", "nginx")
+    else:
+        run("systemctl", "enable", "--now", "nginx")
+
+
+def ready(api):
+    urls = [f"http://{address(api[k])}/healthz" for k in ("admin_address", "public_address")]
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        try:
+            if subprocess.run(["systemctl", "is-active", "--quiet", SERVICE]).returncode:
+                raise ValueError("API 进程尚未启动。")
+            for url in urls:
+                with LOCAL.open(url, timeout=1) as response:
+                    if json.load(response) != {"status": "ok", "mode": "d1", "backend": "go"}:
+                        raise ValueError("API 健康检查未收到 D1 服务响应。")
+            return
+        except (OSError, ValueError):
+            time.sleep(0.5)
+    raise RuntimeError("API 启动后未通过健康检查。请检查 D1 迁移、凭据和端口：journalctl -u fluxvault-api -n 80")
+
+
+def provider_env(providers):
+    if not isinstance(providers, dict):
+        raise ValueError("存储凭据配置必须是 JSON 对象。")
+    for name, values in providers.items():
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", name) or name in {
+            "GIN_MODE", "FLUXVAULT_ADMIN_PASSWORD", "FLUXVAULT_JWT_SECRET", "CLOUDFLARE_API_TOKEN",
+        }:
+            raise ValueError(f"无效的存储 Secret 引用：{name}")
+        if not isinstance(values, dict):
+            raise ValueError(f"{name} 必须是 JSON 对象。")
+    return "".join(
+        f"{name}={json.dumps(json.dumps(value, separators=(',', ':')))}\n"
+        for name, value in providers.items()
+    ).encode()
+
+
+@contextlib.contextmanager
+def changes():
+    undo = []
+    try:
+        yield undo
+    except BaseException:
+        for revert in reversed(undo):
+            try:
+                revert()
+            except Exception as error:
+                print(f"恢复配置时失败：{error}", file=sys.stderr)
+        raise
+
+
+def replace(undo, path, data, mode=0o644, gid=-1):
+    if path.exists():
+        stat = path.stat()
+        old = path.read_bytes()
+        undo.append(lambda: atomic(path, old, stat.st_mode & 0o777, stat.st_gid))
+    else:
+        undo.append(lambda: path.unlink(missing_ok=True))
+    atomic(path, data, mode, gid)
+
+
+def apply(state, api, providers, restart=False, binary=None):
+    if state.get("panel", "").startswith("https://"):
+        for value in state.get("defaults", {}).values():
+            if not value.startswith("https://"):
+                raise ValueError("HTTPS 面板的默认 API 地址也必须使用 HTTPS。")
+    nginx = render_nginx(state, api)
+    with changes() as undo:
+        replace(undo, SITE, nginx)
+        check_nginx()
+        if restart:
+            api_was_active = subprocess.run(["systemctl", "is-active", "--quiet", SERVICE]).returncode == 0
+            undo.append(lambda: run("systemctl", "restart" if api_was_active else "stop", SERVICE))
+            if binary is not None:
+                undo.append(lambda: run("systemctl", "daemon-reload"))
+                unit = binary.with_name(SERVICE)
+                if not unit.is_file():
+                    unit = Path(__file__).with_name(SERVICE)
+                replace(undo, UNIT, unit.read_bytes())
+                replace(undo, APP / "fluxvault-api", binary.read_bytes(), 0o755)
+                run("systemctl", "daemon-reload")
+            gid = grp.getgrnam("fluxvault").gr_gid
+            replace(undo, API, json_bytes(api), 0o640, gid)
+            replace(undo, PROVIDERS, json_bytes(providers), 0o600)
+            replace(undo, ENV, provider_env(providers), 0o600)
+            run("runuser", "-u", "fluxvault", "--", str(APP / "fluxvault-api"), "-config", str(API), "-check-config")
+            run("systemctl", "restart", SERVICE)
+            ready(api)
+            if api.get("admin_password"):
+                api = {**api, "admin_password": ""}
+                atomic(API, json_bytes(api), 0o640, gid)
+            if binary is not None:
+                enabled = subprocess.run(["systemctl", "is-enabled", "--quiet", SERVICE]).returncode == 0
+                if not enabled:
+                    undo.append(lambda: run("systemctl", "disable", SERVICE))
+                    run("systemctl", "enable", SERVICE)
+        if state.get("panel"):
+            payload = state.get("defaults", {})
+            replace(undo, PANEL / "fluxvault-config.js", b"globalThis.FLUXVAULT_CONFIG = " + json_bytes(payload).rstrip() + b";\n")
+        replace(undo, STATE, json_bytes(state), 0o600)
+        reload_nginx()
+
+
+def ask(label, default=""):
+    value = input(f"{label}{f' [{default}]' if default else ''}: ").strip()
+    return value or default
+
+
+def site_certificate(state, result):
+    url = urlsplit(result)
+    if url.scheme == "https" and url.hostname not in state["certificates"]:
+        state["certificates"][url.hostname] = [
+            cert_path(ask("TLS 证书链路径")), cert_path(ask("TLS 私钥路径")),
+        ]
+
+
+def site_origin(state, label, default=""):
+    result = origin(ask(label, default))
+    site_certificate(state, result)
+    return result
+
+
+def defaults(admin="", public=""):
+    values = {}
+    if admin:
+        values["admin"] = origin(admin)
+    if public:
+        values["public"] = origin(public)
+    return values
+
+
+def fresh_api(state):
+    allowed = state.get("panel") or origin(ask("面板站点地址（供跨域访问）"))
+    print("请先在目标 D1 数据库应用项目迁移。安装器将使用下面填写的数据库。")
+    account = ask("D1 Account ID")
+    database = ask("D1 Database ID")
+    token = ask_secret("D1 读写 API Token")
+    password = ask_secret("初始管理员密码（已有管理员时可留空）")
+    return {
+        "mode": "d1", "public_address": "127.0.0.1:18080",
+        "admin_address": "127.0.0.1:18081", "allowed_origin": allowed,
+        "admin_username": ask("初始管理员用户名", "admin"), "admin_password": password,
+        "jwt_secret": secrets.token_urlsafe(48), "jwt_hours": 12,
+        "d1": {"account_id": account, "database_id": database, "api_token": token},
+    }
+
+
+def ask_secret(label):
+    if not sys.stdin.isatty():
+        raise RuntimeError("请输入凭据前，请从交互式终端运行该命令。")
+    return getpass.getpass(f"{label}: ")
+
+
+def validate_api(api):
+    address(api["admin_address"])
+    address(api["public_address"])
+    origin(api["allowed_origin"])
+    d1 = api["d1"]
+    if (
+        api["mode"] != "d1" or not re.fullmatch(r"[a-fA-F0-9]{32}", d1["account_id"])
+        or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", d1["database_id"])
+        or not d1["api_token"]
+    ):
+        raise ValueError("请检查 D1 Account ID、Database ID 和 API Token。")
+
+
+def install(part, artifacts, release=None, state_override=None):
+    if not Path("/etc/nginx/conf.d").is_dir():
+        raise RuntimeError("未找到 Nginx 的 conf.d 目录。")
+    state = state_override if state_override is not None else (
+        load(STATE) if STATE.exists() else {"certificates": {}}
+    )
+    if SITE.exists() and not STATE.exists():
+        raise RuntimeError(f"{SITE} 已存在，请先核对现有 Nginx 配置。")
+    api = load(API) if API.exists() else {}
+    providers = load(PROVIDERS) if PROVIDERS.exists() else {}
+    if part != "api" and not state.get("panel"):
+        state["panel"] = site_origin(state, "面板对外地址，例如 https://panel.example.com")
+        if state.get("api") and not state.get("defaults"):
+            state["defaults"] = defaults(state["api"]["admin"], state["api"]["public"])
+    if part != "panel" and not state.get("api"):
+        admin = site_origin(state, "管理 API 对外地址", state.get("panel", ""))
+        public = site_origin(state, "公开 API 对外地址", admin)
+        state["api"] = {"admin": admin, "public": public}
+        if not api:
+            api = fresh_api(state)
+        elif state.get("panel"):
+            api["allowed_origin"] = state["panel"]
+    if part != "api" and "defaults" not in state:
+        known = state.get("api", {})
+        if known:
+            state["defaults"] = defaults(known["admin"], known["public"])
+        else:
+            state["defaults"] = defaults(ask("面板默认管理 API 地址，可留空"),
+                                         ask("面板默认公开 API 地址，可留空"))
+    elif part == "api" and state.get("panel") and not state.get("defaults"):
+        state["defaults"] = defaults(state["api"]["admin"], state["api"]["public"])
+    if part != "panel":
+        validate_api(api)
+        try:
+            grp.getgrnam("fluxvault")
+        except KeyError:
+            run("groupadd", "--system", "fluxvault")
+        if subprocess.run(["id", "-u", "fluxvault"], capture_output=True).returncode != 0:
+            run("useradd", "--system", "--gid", "fluxvault", "--no-create-home", "--shell", "/usr/sbin/nologin", "fluxvault")
+        os.chown(CONFIG, 0, grp.getgrnam("fluxvault").gr_gid)
+        CONFIG.chmod(0o750)
+    APP.mkdir(mode=0o755, exist_ok=True)
+    APP.chmod(0o755)
+    versions = state.setdefault("versions", {})
+    for name in ("api", "panel"):
+        if part in (name, "all"):
+            versions[name] = release or "local"
+    with tempfile.TemporaryDirectory(prefix=".install-", dir=APP) as staging, changes() as undo:
+        if part != "api":
+            previous = Path(staging) / "old-panel"
+            next_panel = Path(staging) / "new-panel"
+            shutil.copytree(artifacts / "panel", next_panel)
+            for entry in [next_panel, *next_panel.rglob("*")]:
+                entry.chmod(0o755 if entry.is_dir() else 0o644)
+            if PANEL.exists():
+                PANEL.rename(previous)
+                undo.append(lambda: previous.rename(PANEL))
+            next_panel.rename(PANEL)
+            undo.append(lambda: PANEL.rename(next_panel))
+        incoming_cli = artifacts / "fluxvault" if release else Path(__file__)
+        replace(undo, CLI, incoming_cli.read_bytes(), 0o755)
+        apply(state, api, providers, part != "panel", artifacts / "fluxvault-api" if part != "panel" else None)
+    print("安装完成。运行 sudo fluxvault status 查看入口。")
+    if part != "panel":
+        print("设置 Telegram：sudo fluxvault telegram")
+
+
+def install_release(part, state, tag=None, update=False):
+    if update:
+        installed = [name for name in ("api", "panel") if state.get(name)]
+        if part == "all" and len(installed) == 1:
+            part = installed[0]
+        if part != "all" and part not in installed:
+            raise ValueError(f"{part} 尚未安装。")
+    release = release_info(tag)
+    version = release[0]
+    targets = ("api", "panel") if part == "all" else (part,)
+    def version_key(value):
+        return tuple(map(int, value[1:].split(".")))
+
+    for name in targets:
+        installed_version = state.get("versions", {}).get(name, "")
+        if TAG.fullmatch(installed_version) and version_key(version) < version_key(installed_version):
+            raise ValueError(f"{name} 已安装较新版本 {installed_version}，更新命令不执行降级。")
+    if update and all(state.get("versions", {}).get(name) == version for name in targets):
+        print(f"所选组件已是 {version}。")
+        return
+    source = state.get("download_source", {"mode": "direct"})
+    print(f"正在下载 {version}（{part}）…")
+    with tempfile.TemporaryDirectory(prefix="fluxvault-release-") as tmp:
+        archive = Path(tmp) / "release.tar.gz"
+        artifacts = Path(tmp) / "files"
+        fetch_release(release, source, archive)
+        unpack_release(archive, artifacts)
+        install(part, artifacts, version, state)
+
+
+def edit(path):
+    if not path.exists():
+        raise RuntimeError("请先安装 API。")
+    with tempfile.TemporaryDirectory(dir=CONFIG) as tmp:
+        candidate = Path(tmp) / path.name
+        atomic(candidate, path.read_bytes(), 0o600)
+        editor = shutil.which("nano") or shutil.which("vi")
+        if not editor:
+            raise RuntimeError("请安装 nano 或 vi。")
+        run(editor, str(candidate))
+        return load(candidate)
+
+
+def active(unit):
+    return subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0
+
+
+def installed_parts(state):
+    return [name for name in ("api", "panel") if state.get(name)]
+
+
+def summary(state):
+    source = state.get("download_source", {}).get("mode", "direct")
+    sources = {"direct": "官方直连", "fast": "默认加速", "custom": "自定义加速"}
+    lines = ["FluxVault", f"下载源：{sources.get(source, source)}"]
+    versions = state.get("versions", {})
+    if state.get("api"):
+        lines.extend([
+            f"API {versions.get('api', '本地构建')} · {'运行中' if active(SERVICE) else '已停止'}",
+            f"管理 API：{state['api']['admin']}",
+            f"公开 API：{state['api']['public']}",
+        ])
+    if state.get("panel"):
+        running = not state.get("panel_paused") and active("nginx")
+        lines.extend([
+            f"面板 {versions.get('panel', '本地构建')} · {'运行中' if running else '已停止'}",
+            f"面板地址：{state['panel']}",
+        ])
+
+    def width(line):
+        return sum(2 if unicodedata.east_asian_width(char) in ("F", "W") else 1 for char in line)
+
+    size = max(map(width, lines))
+    print("┌" + "─" * (size + 2) + "┐")
+    for line in lines:
+        print("│ " + line + " " * (size - width(line)) + " │")
+    print("└" + "─" * (size + 2) + "┘")
+
+
+def choose_component(state, allow_all=False):
+    parts = installed_parts(state)
+    if len(parts) == 1:
+        return parts[0]
+    print("1 管理 API\n2 面板" + ("\n3 两者" if allow_all else "") + "\n0 返回")
+    options = {"1": "api", "2": "panel"}
+    if allow_all:
+        options["3"] = "all"
+    return options.get(ask("选择组件", "0"))
+
+
+def config_menu(state):
+    entries = []
+    if state.get("api"):
+        entries.extend([
+            ("API 配置", ("config", "api")),
+            ("存储凭据", ("config", "providers")),
+            ("Telegram 配置", ("telegram",)),
+            ("API 对外地址和证书", None),
+        ])
+    if state.get("panel"):
+        entries.extend([("面板默认 API 地址", None), ("面板站点地址和证书", None)])
+    entries.append(("下载源（直连／默认加速／自定义）", ("source",)))
+    for index, (label, _) in enumerate(entries, 1):
+        print(f"{index} {label}")
+    print("0 返回")
+    choice = ask("选择", "0")
+    for index, (label, command) in enumerate(entries, 1):
+        if choice != str(index):
+            continue
+        if command:
+            return command
+        if label == "面板默认 API 地址":
+            prior = state.get("defaults", {})
+            admin = ask("默认管理 API 地址", prior.get("admin", ""))
+            public = ask("默认公开 API 地址", prior.get("public", ""))
+            return ("panel", "--admin", admin, "--public", public)
+        part = "api" if label.startswith("API") else "panel"
+        old = state["api"]["admin"] if part == "api" else state["panel"]
+        address = origin(ask("对外地址", old))
+        options = ["site", part, address]
+        def certificate(value, prefix=""):
+            if value.startswith("https://"):
+                host = urlsplit(value).hostname
+                old_paths = state.get("certificates", {}).get(host, ["", ""])
+                cert = cert_path(ask(f"{host} 的 TLS 证书链路径", old_paths[0]))
+                key = cert_path(ask(f"{host} 的 TLS 私钥路径", old_paths[1]))
+                options.extend((f"--{prefix}cert", cert, f"--{prefix}key", key))
+        certificate(address)
+        if part == "api":
+            public = origin(ask("公开 API 地址", state["api"]["public"]))
+            options.extend(("--public", public))
+            if urlsplit(public).hostname != urlsplit(address).hostname or not address.startswith("https://"):
+                certificate(public, "public-")
+        return options
+    return None
+
+
+def menu(parser):
+    while STATE.is_file():
+        state = load(STATE)
+        summary(state)
+        print("\n1 更新")
+        print("2 启停\n3 重启／重载")
+        print("4 修改设置\n5 日志\n6 卸载\n0 退出")
+        try:
+            choice = ask("选择", "0")
+            if choice == "0":
+                return
+            command = None
+            if choice in ("1", "5", "6"):
+                part = choose_component(state, choice != "5")
+                if part:
+                    command = ({"1": "update", "5": "logs", "6": "uninstall"}[choice], part)
+            elif choice in ("2", "3"):
+                part = choose_component(state)
+                if part == "api":
+                    command = ("restart" if choice == "3" else "stop" if active(SERVICE) else "start",)
+                elif part == "panel":
+                    command = ("reload" if choice == "3" else
+                               "panel-start" if state.get("panel_paused") or not active("nginx") else "panel-stop",)
+            elif choice == "4":
+                command = config_menu(state)
+            if command:
+                dispatch(parser.parse_args(command), parser)
+        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, tarfile.TarError) as error:
+            print(f"操作失败：{error}", file=sys.stderr)
+        except (EOFError, KeyboardInterrupt):
+            return
+
+
+def uninstall(part, state):
+    targets = installed_parts(state) if part == "all" else [part]
+    if any(not state.get(name) for name in targets):
+        raise ValueError("所选组件尚未安装。")
+    if not sys.stdin.isatty():
+        raise ValueError("请在交互式终端确认卸载。")
+    print(f"将卸载本机组件：{'、'.join(targets)}。保留私有配置、D1 数据和远端文件。")
+    if ask("输入 uninstall 确认") != "uninstall":
+        print("已取消。")
+        return
+    state = {**state, "versions": dict(state.get("versions", {}))}
+    for name in targets:
+        del state[name]
+        state["versions"].pop(name, None)
+    if "panel" in targets:
+        state.pop("panel_paused", None)
+    with tempfile.TemporaryDirectory(prefix=".uninstall-", dir=APP) as staging, changes() as undo:
+        undo.append(reload_nginx)
+        def move(path, target):
+            if path.exists():
+                path.rename(target)
+                undo.append(lambda: target.rename(path))
+
+        if "api" in targets:
+            was_active = active(SERVICE)
+            was_enabled = subprocess.run(["systemctl", "is-enabled", "--quiet", SERVICE]).returncode == 0
+            if was_active:
+                undo.append(lambda: run("systemctl", "start", SERVICE))
+            if was_enabled:
+                undo.append(lambda: run("systemctl", "enable", SERVICE))
+            run("systemctl", "disable", "--now", SERVICE)
+            undo.append(lambda: run("systemctl", "daemon-reload"))
+            if UNIT.exists():
+                data = UNIT.read_bytes()
+                undo.append(lambda: atomic(UNIT, data))
+                UNIT.unlink()
+            move(APP / "fluxvault-api", Path(staging) / "api")
+            run("systemctl", "daemon-reload")
+        if "panel" in targets:
+            move(PANEL, Path(staging) / "panel")
+        if installed_parts(state):
+            apply(state, load(API) if API.exists() else {}, {})
+        else:
+            # 通过同目录副本恢复文件，支持 /etc 与 /opt 使用不同文件系统。
+            for path in (SITE, CLI):
+                data, mode = path.read_bytes(), path.stat().st_mode & 0o777
+                undo.append(lambda p=path, d=data, m=mode: atomic(p, d, m))
+                path.unlink()
+            replace(undo, STATE, json_bytes(state), 0o600)
+            run("nginx", "-t")
+            reload_nginx()
+    print("卸载完成。私有配置保留在 /etc/fluxvault。")
+
+
+def manage(args, state):
+    api = load(API) if API.exists() else {}
+    providers = load(PROVIDERS) if PROVIDERS.exists() else {}
+    action = args.action
+    part = getattr(args, "part", "all")
+    if action == "status":
+        for role in ("panel", "api"):
+            if state.get(role):
+                print(role + ": " + json.dumps(state[role], ensure_ascii=False), flush=True)
+        for role, version in state.get("versions", {}).items():
+            print(f"{role} 版本: {version}", flush=True)
+        units = ["nginx"] + ([SERVICE] if state.get("api") else [])
+        run("systemctl", "--no-pager", "status", *units)
+    elif action == "logs":
+        if part == "api":
+            if not api:
+                raise RuntimeError("API 尚未安装。")
+            run("journalctl", "-u", SERVICE, "-n", "80", "-f" if args.follow else "--no-pager")
+        else:
+            run("tail", "-n", "80", *(["-F"] if args.follow else []), "/var/log/nginx/fluxvault-error.log")
+    elif action in ("start", "stop", "restart"):
+        if not api:
+            raise RuntimeError("API 尚未安装。")
+        run("systemctl", action, SERVICE)
+        if action != "stop":
+            ready(api)
+    elif action == "reload":
+        check_nginx()
+        reload_nginx()
+    elif action in ("panel-start", "panel-stop"):
+        if not state.get("panel"):
+            raise RuntimeError("面板尚未安装。")
+        state["panel_paused"] = action == "panel-stop"
+        apply(state, api, providers)
+    elif action == "panel":
+        if not state.get("panel"):
+            raise RuntimeError("面板尚未安装。")
+        prior = state.get("defaults", {})
+        state["defaults"] = defaults(
+            args.admin if args.admin is not None else prior.get("admin", ""),
+            args.public if args.public is not None else prior.get("public", ""),
+        )
+        apply(state, api, providers)
+    elif action == "site":
+        if not state.get(part):
+            raise RuntimeError(f"{part} 尚未安装。")
+        value = origin(args.address)
+        host = urlsplit(value).hostname
+        if bool(args.cert) != bool(args.key):
+            raise ValueError("--cert 与 --key 必须一起提供。")
+        if args.cert:
+            state["certificates"][host] = [cert_path(args.cert), cert_path(args.key)]
+        if part == "panel":
+            if api and api["allowed_origin"] == state["panel"]:
+                api["allowed_origin"] = value
+                restart = True
+            else:
+                restart = False
+            state["panel"] = value
+        else:
+            if not args.public:
+                raise ValueError("修改 API 入口时请同时指定 --public。")
+            public = origin(args.public)
+            if bool(args.public_cert) != bool(args.public_key):
+                raise ValueError("--public-cert 与 --public-key 必须一起提供。")
+            if args.public_cert:
+                state["certificates"][urlsplit(public).hostname] = [
+                    cert_path(args.public_cert), cert_path(args.public_key),
+                ]
+            new_api = {"admin": value, "public": public}
+            for role in ("admin", "public"):
+                if state.get("defaults", {}).get(role) == state["api"][role]:
+                    state["defaults"][role] = new_api[role]
+            state["api"] = new_api
+            restart = False
+        apply(state, api, providers, restart)
+    elif action == "config":
+        candidate = edit(API if part == "api" else PROVIDERS)
+        if part == "api":
+            validate_api(candidate)
+            api = candidate
+        else:
+            providers = candidate
+        apply(state, api, providers, restart=True)
+    elif action == "telegram":
+        if not api:
+            raise RuntimeError("API 尚未安装。")
+        token = ask_secret("Telegram Bot Token").strip()
+        chat = ask("Telegram Chat ID")
+        if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token) or not re.fullmatch(r"-?[0-9]+", chat):
+            raise ValueError("Bot Token 或数字 Chat ID 的格式无效。")
+        providers[args.ref] = {"bot_token": token, "chat_id": chat}
+        apply(state, api, providers, restart=True)
+        print(f"已保存 {args.ref}。在面板创建 Telegram 存储实例，Secret 引用填写 {args.ref}。")
+    elif action == "source":
+        current = state.get("download_source", {"mode": "direct"})
+        choice = ask_source(current) if args.mode is None else download_source(args.mode, args.prefix)
+        state["download_source"] = choice
+        atomic(STATE, json_bytes(state), 0o600)
+        print("下载源已保存。")
+    elif action == "update":
+        install_release(part, state, args.tag, update=True)
+    elif action == "uninstall":
+        uninstall(part, state)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="fluxvault", description="安装和管理 Linux 上的 FluxVault API、面板与网关。")
+    public_commands = ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop",
+                       "logs", "config", "panel", "site", "telegram", "update", "source", "uninstall")
+    sub = parser.add_subparsers(dest="action", required=True, metavar="{" + ",".join(public_commands) + "}")
+    for name in ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop"):
+        sub.add_parser(name)
+    logs = sub.add_parser("logs", help="查看 API 或面板网关日志")
+    logs.add_argument("part", choices=("api", "panel"))
+    logs.add_argument("-f", "--follow", action="store_true")
+    config = sub.add_parser("config", help="编辑并应用私有配置")
+    config.add_argument("part", choices=("api", "providers"))
+    panel = sub.add_parser("panel", help="设置面板默认 API 地址")
+    panel.add_argument("--admin")
+    panel.add_argument("--public")
+    site = sub.add_parser("site", help="修改面板或 API 对外地址")
+    site.add_argument("part", choices=("api", "panel"))
+    site.add_argument("address")
+    site.add_argument("--public")
+    site.add_argument("--cert")
+    site.add_argument("--key")
+    site.add_argument("--public-cert")
+    site.add_argument("--public-key")
+    telegram = sub.add_parser("telegram", help="交互式设置 Telegram 凭据")
+    telegram.add_argument("--ref", default="TG_ARCHIVE")
+    update = sub.add_parser("update", help="更新已安装组件")
+    update.add_argument("part", nargs="?", choices=("api", "panel", "all"), default="all")
+    update.add_argument("--tag")
+    source = sub.add_parser("source", help="选择发行包下载源")
+    source.add_argument("mode", nargs="?", choices=("direct", "fast", "custom"))
+    source.add_argument("prefix", nargs="?")
+    remove = sub.add_parser("uninstall", help="卸载本机组件，保留私有配置及远端数据")
+    remove.add_argument("part", nargs="?", choices=("api", "panel", "all"), default="all")
+    installer = sub.add_parser("_install")
+    installer.add_argument("part", choices=("api", "panel", "all"))
+    installer.add_argument("artifacts", type=Path)
+    online = sub.add_parser("_release")
+    online.add_argument("part", choices=("api", "panel", "all"))
+    online.add_argument("--tag")
+    if len(sys.argv) == 1 and sys.stdin.isatty():
+        if os.geteuid() != 0:
+            parser.error("请用 sudo 运行。")
+        if STATE.is_file() and installed_parts(load(STATE)):
+            menu(parser)
+        else:
+            print("FluxVault 安装\n1 只安装面板\n2 只安装 API\n3 安装 API 和面板\n0 退出")
+            options = {"1": "panel", "2": "api", "3": "all"}
+            while True:
+                choice = ask("选择", "0")
+                if choice == "0":
+                    return
+                if choice in options:
+                    dispatch(parser.parse_args(("_release", options[choice])), parser)
+                    return
+                print("请输入 0、1、2 或 3。")
+        return
+    dispatch(parser.parse_args(), parser)
+
+
+def dispatch(args, parser):
+    if os.geteuid() != 0:
+        parser.error("请用 sudo 运行。")
+    if args.action in ("_install", "_release"):
+        CONFIG.mkdir(mode=0o700, exist_ok=True)
+    elif not STATE.is_file() or not installed_parts(load(STATE)):
+        parser.error("尚未安装 FluxVault。")
+    if args.action in ("logs", "status"):
+        manage(args, load(STATE))
+        return
+    with (CONFIG / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.action == "_install":
+            install(args.part, args.artifacts)
+        elif args.action == "_release":
+            if not Path("/run/systemd/system").is_dir() or not shutil.which("systemctl"):
+                raise RuntimeError("发行包安装需要运行 systemd 的 Linux 服务器。")
+            if not shutil.which("nginx") or not Path("/etc/nginx/conf.d").is_dir():
+                raise RuntimeError("请先安装 Nginx，并启用 /etc/nginx/conf.d/*.conf。")
+            state = load(STATE) if STATE.exists() else {"certificates": {}}
+            state["download_source"] = ask_source(state.get("download_source"))
+            install_release(args.part, state, args.tag)
+        else:
+            manage(args, load(STATE))
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        main()
+    except (KeyError, OSError, ValueError, RuntimeError, subprocess.CalledProcessError, EOFError, tarfile.TarError) as error:
+        sys.exit(str(error))
+    except KeyboardInterrupt:
+        sys.exit(130)

@@ -9,13 +9,16 @@ import (
 
 // Has 检查管理员身份或已认证密钥是否具有指定 scope
 func (p Principal) Has(scope string) bool {
-	return p.Admin || (p.KeyID != "" && slices.Contains(p.Scopes, scope))
+	return p.Admin || p.UserID != "" || (p.KeyID != "" && slices.Contains(p.Scopes, scope))
 }
 
 // Owner 为管理员返回系统归属，为 API Key 返回其自身标识
 func (p Principal) Owner() string {
 	if p.Admin {
 		return "system"
+	}
+	if p.UserID != "" {
+		return "user:" + p.UserID
 	}
 	return p.KeyID
 }

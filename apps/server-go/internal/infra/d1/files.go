@@ -21,7 +21,8 @@ type fileRow struct {
 	LocatorJSON *string
 }
 
-const fileColumns = `id AS ID,name AS Name,content_type AS ContentType,size AS Size,instance_id AS InstanceID,COALESCE(owner_key_id,'system') AS OwnerID,visibility AS Visibility,state AS State,locator_json AS LocatorJSON,last_error AS LastError,created_at AS CreatedAt,updated_at AS UpdatedAt`
+const ownerColumn = "COALESCE('user:' || owner_user_id,owner_key_id,'system')"
+const fileColumns = `id AS ID,name AS Name,content_type AS ContentType,size AS Size,instance_id AS InstanceID,` + ownerColumn + ` AS OwnerID,visibility AS Visibility,state AS State,locator_json AS LocatorJSON,last_error AS LastError,created_at AS CreatedAt,updated_at AS UpdatedAt`
 
 func decodeFile(r fileRow) (file.File, error) {
 	if r.LocatorJSON != nil {
@@ -39,12 +40,17 @@ func decodeFile(r fileRow) (file.File, error) {
 // CreateFile 在同一 SQL 中复核实例存在、启用和私有能力后写入 pending
 func (r *fileRepository) CreateFile(ctx context.Context, f file.File) error {
 	var owner any = f.OwnerID
+	var user any
 	kind := "api_key"
-	if f.OwnerID == "system" {
+	if id, ok := strings.CutPrefix(f.OwnerID, "user:"); ok {
+		user = id
+		owner = nil
+		kind = "system"
+	} else if f.OwnerID == "system" {
 		owner = nil
 		kind = "system"
 	}
-	data, err := query[fileRow](ctx, r.client, `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_kind,visibility,state,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) ON CONFLICT(id) DO NOTHING RETURNING `+fileColumns, f.ID, f.Name, strings.ToLower(f.Name), f.ContentType, f.Size, f.InstanceID, owner, kind, f.Visibility, f.State, timestamp(f.CreatedAt), timestamp(f.UpdatedAt), f.InstanceID, f.Visibility)
+	data, err := query[fileRow](ctx, r.client, `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_user_id,owner_kind,visibility,state,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) AND (? IS NULL OR EXISTS(SELECT 1 FROM console_users WHERE id=? AND deleted_at IS NULL)) ON CONFLICT(id) DO NOTHING RETURNING `+fileColumns, f.ID, f.Name, strings.ToLower(f.Name), f.ContentType, f.Size, f.InstanceID, owner, user, kind, f.Visibility, f.State, timestamp(f.CreatedAt), timestamp(f.UpdatedAt), f.InstanceID, f.Visibility, user, user)
 	if err != nil {
 		return err
 	}
@@ -84,8 +90,13 @@ func (r *fileRepository) ListFiles(ctx context.Context, f file.Filter) (file.Pag
 		}
 	}
 	if f.OwnerID != "" {
-		clauses = append(clauses, "COALESCE(owner_key_id,'system')=?")
-		params = append(params, f.OwnerID)
+		if id, ok := strings.CutPrefix(f.OwnerID, "user:"); ok {
+			clauses = append(clauses, "owner_user_id=?")
+			params = append(params, id)
+		} else {
+			clauses = append(clauses, "owner_key_id=?")
+			params = append(params, f.OwnerID)
+		}
 	}
 	where := " FROM files WHERE " + strings.Join(clauses, " AND ")
 	paged := append(append([]any{}, params...), f.Limit, f.Offset)

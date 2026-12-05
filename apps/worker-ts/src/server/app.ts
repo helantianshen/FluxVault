@@ -70,7 +70,24 @@ export function createApp(s: Services) {
   app.get("/healthz", (c) =>
     c.json({ status: "ok", mode: s.mode ?? "mock", backend: "worker-ts" }),
   );
-  app.route("/admin/v1", adminRoutes(s, auth.admin));
+  app.get("/:kind{s|p}/:code", (c) => {
+    const code = c.req.param("code");
+    if (!/^[A-Za-z0-9_-]{21}[AQgw]$/.test(code)) throw notFound();
+    const hex = Array.from(
+      atob(code.replaceAll("-", "+").replaceAll("_", "/") + "=="),
+      (byte) => byte.charCodeAt(0).toString(16).padStart(2, "0"),
+    ).join("");
+    const id = [
+      hex.slice(0, 8),
+      hex.slice(8, 12),
+      hex.slice(12, 16),
+      hex.slice(16, 20),
+      hex.slice(20),
+    ].join("-");
+    const suffix = c.req.param("kind") === "s" ? "content" : "preview/detail";
+    return c.redirect(`/api/v1/files/${id}/${suffix}`, 307);
+  });
+  app.route("/admin/v1", adminRoutes(s, auth.consoleSession));
   app.route(
     "/api/v1",
     fileRoutes(s.files, auth.key, auth.optionalKey, s.mode === "d1", s.preview),

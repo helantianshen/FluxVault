@@ -3,6 +3,7 @@ export type KeyStatus = "enabled" | "disabled" | "revoked";
 export interface Principal {
   admin: boolean;
   keyID?: string;
+  userID?: string;
   scopes: Scope[];
 }
 export interface APIKey {

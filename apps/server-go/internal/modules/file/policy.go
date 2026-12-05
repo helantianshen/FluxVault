@@ -23,12 +23,12 @@ func ValidateName(name string) error {
 
 // CanRead 检查管理员、公开文件或具有读取 scope 的所有者是否可读
 func (f File) CanRead(p identity.Principal) bool {
-	return p.Admin || f.Visibility == "public" || (p.Has("read") && p.KeyID == f.OwnerID)
+	return p.Admin || (p.UserID == "" && f.Visibility == "public") || (p.Has("read") && p.Owner() == f.OwnerID)
 }
 
 // CanDelete 只允许管理员或具有删除 scope 的所有者删除文件
 func (f File) CanDelete(p identity.Principal) bool {
-	return p.Admin || (p.Has("delete") && p.KeyID == f.OwnerID)
+	return p.Admin || (p.Has("delete") && p.Owner() == f.OwnerID)
 }
 
 // Downloadable 先隐藏无权访问的资源，再拒绝尚未 ready 的文件

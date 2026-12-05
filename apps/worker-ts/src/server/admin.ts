@@ -3,12 +3,13 @@ import type { HTTPEnv } from "../httpx/types";
 import type { Services } from "./types";
 import { instancesRoutes } from "../modules/storage/handler";
 import { keysRoutes } from "../modules/identity/handler";
-import { authRoutes } from "../modules/auth/handler";
+import { authRoutes, userRoutes } from "../modules/auth/handler";
 import { fileRoutes } from "../modules/file/handler";
 /** 组装管理接口，登录保持公开，其余模块分别注入管理员认证 */
 export function adminRoutes(s: Services, auth: MiddlewareHandler<HTTPEnv>) {
   const app = new Hono<HTTPEnv>();
-  app.route("/auth", authRoutes(s.auth));
+  app.route("/auth", authRoutes(s.auth, auth));
+  app.route("/users", userRoutes(s.auth, auth));
   app.route("/", fileRoutes(s.files, auth, auth, false, s.preview));
   // 管理员认证后返回实际运行模式，null 表示应用不限制存储总量
   app.get("/system", auth, (c) =>

@@ -589,6 +589,70 @@ tbody tr.selected {
   background: #eaf3f1;
   color: #498476;
 }
+.file-thumbnail {
+  flex-shrink: 0;
+  width: 32px;
+  height: 36px;
+}
+.file-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.file-view {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 12px;
+}
+.file-view-small {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+}
+.file-view-large {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 135px), 1fr));
+}
+.file-view li {
+  min-width: 0;
+}
+.file-tile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.file-tile:hover,
+.file-tile[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.file-tile .filename {
+  min-width: 0;
+  max-width: 100%;
+}
+.tile-size {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.file-view-large .file-tile {
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  text-align: center;
+}
+.file-view-large .file-thumbnail,
+.file-view-large .file-icon {
+  width: 100%;
+  height: 88px;
+}
+.file-view-large .file-thumbnail img {
+  object-fit: contain;
+}
 .file-icon.archive {
   background: #f2eefa;
   color: #8a6daa;
@@ -913,6 +977,17 @@ tbody tr.selected {
 }
 .settings h2 {
   margin-bottom: 15px;
+}
+.settings + .settings {
+  margin-top: 16px;
+}
+.login-connection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
 }
 .settings-list > div {
   padding: 22px 0;

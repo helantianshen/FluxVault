@@ -1,5 +1,60 @@
 /** 此文件由 OpenAPI 契约自动生成，禁止手动编辑 */
 export interface paths {
+    "/admin/v1/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取当前面板账号 */
+        get: operations["consoleCurrentUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 管理员列出面板账号 */
+        get: operations["consoleListUsers"];
+        put?: never;
+        /** 管理员添加面板账号 */
+        post: operations["consoleCreateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 管理员删除面板账号
+         * @description 账号的会话失效，保留文件。初始管理员和当前登录账号不可删除
+         */
+        delete: operations["consoleDeleteUser"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/files": {
         parameters: {
             query?: never;
@@ -9,7 +64,7 @@ export interface paths {
         };
         /**
          * 分页列出文件
-         * @description 管理员可以列出所有文件。按创建时间倒序，同时间按 ID 倒序。参数不能重复或使用未声明字段
+         * @description 管理员可以列出所有文件，普通用户只列出自己的文件。按创建时间倒序，同时间按 ID 倒序
          */
         get: operations["adminListFiles"];
         put?: never;
@@ -209,6 +264,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ConsoleUser: {
+            id: string;
+            username: string;
+            /** @enum {string} */
+            role: "admin" | "member";
+        };
         Error: {
             error: {
                 code: string;
@@ -349,6 +410,102 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    consoleCurrentUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前账号 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleUser"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    consoleListUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 账号列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ConsoleUser"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    consoleCreateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    username: string;
+                    /** @description 长度按 UTF-8 字节限制。 */
+                    password: string;
+                    /** @enum {string} */
+                    role: "admin" | "member";
+                };
+            };
+        };
+        responses: {
+            /** @description 创建成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleUser"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    consoleDeleteUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 账号已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     adminListFiles: {
         parameters: {
             query?: {

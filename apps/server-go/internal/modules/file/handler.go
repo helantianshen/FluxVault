@@ -23,11 +23,13 @@ import (
 type Handler struct {
 	service *Service
 	cache   *bodyCache
+	images  *bodyCache
+	resize  chan struct{}
 }
 
 // NewHandler 注入文件服务，publicCache 仅在持久化组装中启用公开正文缓存
 func NewHandler(service *Service, publicCache bool) *Handler {
-	h := &Handler{service: service}
+	h := &Handler{service: service, images: newBodyCache(), resize: make(chan struct{}, 2)}
 	if publicCache {
 		h.cache = newBodyCache()
 	}
@@ -212,13 +214,40 @@ func (h *Handler) Download(c *gin.Context) {
 // GET /admin/v1/files/:id/preview
 // GET /api/v1/files/:id/preview
 func (h *Handler) Preview(c *gin.Context) {
+	var edge int
+	switch c.Param("variant") {
+	case "":
+	case "thumbnail":
+		edge = 160
+	case "detail":
+		edge = 960
+	default:
+		httpx.Error(c, httpx.ErrQuery)
+		return
+	}
 	f, readBody, err := h.service.Download(c.Request.Context(), middleware.Principal(c), c.Param("id"), "proxy")
 	if err != nil {
 		httpx.Error(c, err)
 		return
 	}
 	key := h.cacheKey(c, f)
-	entry, cached := h.cache.get(key)
+	cache := h.cache
+	if edge != 0 {
+		cache = h.images
+		key = f.ID + ":" + f.UpdatedAt.Format(time.RFC3339Nano) + ":" + c.Param("variant")
+	}
+	entry, cached := cache.get(key)
+	if !cached {
+		if edge != 0 {
+			select {
+			case h.resize <- struct{}{}:
+				defer func() { <-h.resize }()
+			case <-c.Request.Context().Done():
+				return
+			}
+			entry, cached = cache.get(key)
+		}
+	}
 	if !cached {
 		body, err := readBody()
 		if err != nil {
@@ -227,11 +256,14 @@ func (h *Handler) Preview(c *gin.Context) {
 		}
 		defer body.Close()
 		entry.bytes, entry.contentType, err = h.service.Preview(body)
+		if err == nil && edge != 0 {
+			entry.bytes, entry.contentType, err = resizePreview(entry.bytes, entry.contentType, edge)
+		}
 		if err != nil {
 			httpx.Error(c, err)
 			return
 		}
-		h.cache.put(key, entry.bytes, entry.contentType)
+		cache.put(key, entry.bytes, entry.contentType)
 	}
 	c.Header("Content-Disposition", "inline")
 	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")

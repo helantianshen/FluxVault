@@ -16,7 +16,11 @@ import { providerLabels } from "../instances/instance-presentation";
 import { formatBytes, formatTime, errorMessage } from "../../lib/utils";
 import type { Instance, VaultFile } from "../../api/types";
 import { ImagePreview } from "./image-preview";
-import { publicFileLink, publicImageLink } from "./public-link";
+import {
+  publicFileLink,
+  publicImageLink,
+  shortPublicLink,
+} from "./public-link";
 import { useAuth } from "../auth/auth";
 /** 展示文件状态与操作，公开且就绪的文件提供可复制访问地址 */
 export function FileDetails({
@@ -28,9 +32,11 @@ export function FileDetails({
   instance?: Instance;
   onDeleted: () => void;
 }) {
-  const { client } = useAuth();
-  const publicLink = publicFileLink(file);
-  const previewLink = publicImageLink(file);
+  const { client, connection } = useAuth();
+  const publicLink = publicFileLink(file, connection.public);
+  const previewLink = publicImageLink(file, connection.public);
+  const shortDownload = publicLink && shortPublicLink(file, publicLink);
+  const shortPreview = previewLink && shortPublicLink(file, previewLink, true);
   const cache = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const remove = useMutation({
@@ -137,6 +143,15 @@ export function FileDetails({
                 <Copy />
                 复制直链
               </Button>
+              {shortDownload && (
+                <Button
+                  variant="secondary"
+                  onClick={() => copyShortLink(shortDownload)}
+                >
+                  <Copy />
+                  复制下载短链
+                </Button>
+              )}
               <p className="detail-help">任何持有此链接的人均可下载文件。</p>
             </>
           ) : (
@@ -169,6 +184,15 @@ export function FileDetails({
             <Copy />
             复制预览链接
           </Button>
+          {shortPreview && (
+            <Button
+              variant="secondary"
+              onClick={() => copyShortLink(shortPreview)}
+            >
+              <Copy />
+              复制预览短链
+            </Button>
+          )}
           <p className="detail-help">可用于 Markdown：![图片说明](预览链接)</p>
         </div>
       )}
@@ -244,4 +268,11 @@ export function FileDetails({
       />
     </>
   );
+}
+
+function copyShortLink(link: string) {
+  navigator.clipboard
+    .writeText(link)
+    .then(() => toast.success("短链已复制"))
+    .catch(() => toast.error("复制失败，请检查浏览器剪贴板权限"));
 }

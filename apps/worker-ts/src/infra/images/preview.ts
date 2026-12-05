@@ -1,4 +1,5 @@
 import { Fault } from "../../fault";
+import { resizePreview } from "./resize";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 
@@ -52,7 +53,10 @@ function imageType(bytes: Uint8Array): string | null {
 }
 
 /** 校验有界图片正文，按实际格式返回原始字节，不执行转码 */
-export async function imagePreview(body: ReadableStream<Uint8Array>) {
+export async function imagePreview(
+  body: ReadableStream<Uint8Array>,
+  edge: number,
+) {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -95,5 +99,5 @@ export async function imagePreview(body: ReadableStream<Uint8Array>) {
       "preview_unavailable",
       `实际格式：${type}，暂不支持预览，请下载查看`,
     );
-  return { bytes, type };
+  return edge ? resizePreview(bytes, type, edge) : { bytes, type };
 }

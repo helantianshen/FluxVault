@@ -42,7 +42,7 @@ func Persistent(c config.Config) (server.Routes, func() error, error) {
 	if err != nil {
 		return server.Routes{}, nil, err
 	}
-	admin, err := auth.NewServiceWithHash(a.Username, a.PasswordHash, c.JWTSecret, c.JWTTTL)
+	admin, err := auth.NewServiceWithHash(a.Username, a.PasswordHash, c.JWTSecret, c.JWTTTL, administrators)
 	if err != nil {
 		return server.Routes{}, nil, err
 	}

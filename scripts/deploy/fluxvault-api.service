@@ -1,0 +1,21 @@
+[Unit]
+Description=FluxVault API
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=fluxvault
+Group=fluxvault
+ExecStart=/opt/fluxvault/fluxvault-api -config /etc/fluxvault/api.json
+Environment=GIN_MODE=release
+EnvironmentFile=-/etc/fluxvault/providers.env
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -107,7 +107,7 @@ func (s *Service) List(ctx context.Context, p identity.Principal, filter Filter)
 		return Page{}, ErrReadScope
 	}
 	if !p.Admin {
-		filter.OwnerID = p.KeyID
+		filter.OwnerID = p.Owner()
 	}
 	return s.fileRepo.ListFiles(ctx, filter)
 }
@@ -118,7 +118,7 @@ func (s *Service) Get(ctx context.Context, p identity.Principal, id string) (Fil
 	if err != nil {
 		return f, err
 	}
-	if !p.Admin && (!p.Has("read") || f.OwnerID != p.KeyID) {
+	if !p.Admin && (!p.Has("read") || f.OwnerID != p.Owner()) {
 		return File{}, fault.NotFound()
 	}
 	return f, nil

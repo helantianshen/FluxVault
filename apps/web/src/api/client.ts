@@ -7,17 +7,15 @@ export class ApiError extends Error {
     super(message);
   }
 }
-export const API_URL = (
-  import.meta.env.VITE_ADMIN_API_URL ||
-  (import.meta.env.DEV ? "http://127.0.0.1:18081" : "")
-).replace(/\/$/, "");
 export class ApiClient {
   constructor(
     private token: string | null,
     private unauthorized: () => void,
-    private baseURL = API_URL,
+    private baseURL: string,
   ) {}
   private async response(path: string, init?: RequestInit) {
+    if (!this.baseURL)
+      throw new ApiError("connection_required", "请先设置 API 连接");
     const headers = new Headers(init?.headers);
     if (this.token) headers.set("Authorization", `Bearer ${this.token}`);
     let response: Response;
@@ -25,6 +23,8 @@ export class ApiClient {
       response = await fetch(`${this.baseURL}/admin/v1${path}`, {
         ...init,
         headers,
+        credentials: "omit",
+        redirect: "error",
       });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError")
@@ -61,11 +61,18 @@ export class ApiClient {
     });
   }
   /** 获取按实际内容识别的图片预览，私有文件继续携带管理员凭据 */
-  async preview(id: string, signal?: AbortSignal) {
+  async preview(
+    id: string,
+    variant: "thumbnail" | "detail" | "original",
+    signal?: AbortSignal,
+  ) {
     return (
-      await this.response(`/files/${encodeURIComponent(id)}/preview`, {
-        signal,
-      })
+      await this.response(
+        `/files/${encodeURIComponent(id)}/preview${variant === "original" ? "" : `/${variant}`}`,
+        {
+          signal,
+        },
+      )
     ).blob();
   }
   /** 获取鉴权文件正文，预览关闭时可取消仍在进行的请求 */

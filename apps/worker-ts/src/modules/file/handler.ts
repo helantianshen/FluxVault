@@ -15,6 +15,11 @@ export function fileRoutes(
   preview?: ImagePreviewer,
 ) {
   const app = new Hono<HTTPEnv>();
+  const resized = new Map<
+    string,
+    { image: Awaited<ReturnType<ImagePreviewer>>; expires: number }
+  >();
+  let resizedBytes = 0;
   app.get("/files/:id/content", optional, async (c) => {
     const { mode } = query(c, downloadQuery);
     const { file, readBody } = await files.download(
@@ -51,7 +56,10 @@ export function fileRoutes(
     }
     return response;
   });
-  app.get("/files/:id/preview", optional, async (c) => {
+  app.get("/files/:id/preview/:variant?", optional, async (c) => {
+    const variant = c.req.param("variant");
+    const edge = variant === "thumbnail" ? 160 : variant === "detail" ? 960 : 0;
+    if (variant && !edge) throw new Fault("invalid_request", "无效的预览尺寸");
     const { file, readBody } = await files.download(
       c.get("principal"),
       c.req.param("id"),
@@ -72,7 +80,32 @@ export function fileRoutes(
     let response: Response;
     if (cached) response = new Response(cached.body, cached);
     else {
-      const image = await preview(await readBody());
+      // 缩图缓存仍在身份、权限和文件状态检查之后，仅留在当前 isolate。
+      const resizeKey = `${file.id}:${file.updatedAt}:${variant}`;
+      let saved = edge ? resized.get(resizeKey) : undefined;
+      if (saved && saved.expires <= Date.now()) {
+        resized.delete(resizeKey);
+        resizedBytes -= saved.image.bytes.byteLength;
+        saved = undefined;
+      }
+      const image = saved?.image ?? (await preview(await readBody(), edge));
+      if (
+        edge &&
+        !saved &&
+        !resized.has(resizeKey) &&
+        image.bytes.byteLength <= 8 << 20
+      ) {
+        while (
+          resized.size >= 128 ||
+          resizedBytes + image.bytes.byteLength > 8 << 20
+        ) {
+          const oldest = resized.keys().next().value!;
+          resizedBytes -= resized.get(oldest)!.image.bytes.byteLength;
+          resized.delete(oldest);
+        }
+        resized.set(resizeKey, { image, expires: Date.now() + 3600_000 });
+        resizedBytes += image.bytes.byteLength;
+      }
       response = new Response(new Uint8Array(image.bytes), {
         headers: {
           "Content-Type": image.type,

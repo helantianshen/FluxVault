@@ -14,10 +14,14 @@ import (
 
 func run() error {
 	path := flag.String("config", "", "YAML 配置路径")
+	check := flag.Bool("check-config", false, "校验配置并退出")
 	flag.Parse()
 	c, err := config.Load(*path)
 	if err != nil {
 		return err
+	}
+	if *check {
+		return nil
 	}
 	return app.Run(c)
 }

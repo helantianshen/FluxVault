@@ -1,12 +1,26 @@
 import type { VaultFile } from "../../api/types";
 
-const publicOrigin = (import.meta.env.VITE_PUBLIC_API_URL || "").replace(
-  /\/$/,
-  "",
-);
+function shortCode(id: string): string | null {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) return null;
+  const hex = id.replaceAll("-", "");
+  const bytes = hex.match(/../g)!.map((byte) => parseInt(byte, 16));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+export function shortPublicLink(file: VaultFile, link: string, image = false) {
+  const code = shortCode(file.id);
+  if (!code) return null;
+  return new URL(`/${image ? "p" : "s"}/${code}`, link).href;
+}
 
 /** 从公开入口生成稳定地址，缺少配置时不猜测管理域名 */
-export function publicFileLink(file: VaultFile): string | null {
+export function publicFileLink(
+  file: VaultFile,
+  publicOrigin: string,
+): string | null {
   if (!publicOrigin || file.visibility !== "public" || file.state !== "ready")
     return null;
   try {
@@ -28,8 +42,11 @@ export function publicFileLink(file: VaultFile): string | null {
 }
 
 /** 公开图片使用独立预览入口，可直接嵌入 Markdown 或 HTML 图片 */
-export function publicImageLink(file: VaultFile): string | null {
-  const link = publicFileLink(file);
+export function publicImageLink(
+  file: VaultFile,
+  publicOrigin: string,
+): string | null {
+  const link = publicFileLink(file, publicOrigin);
   if (
     !link ||
     ![
@@ -37,10 +54,9 @@ export function publicImageLink(file: VaultFile): string | null {
       "image/png",
       "image/gif",
       "image/webp",
-      "image/avif",
       "image/bmp",
     ].includes(file.content_type)
   )
     return null;
-  return link.replace(/\/content$/, "/preview");
+  return link.replace(/\/content$/, "/preview/detail");
 }

@@ -1,8 +1,9 @@
 import { Fault } from "../../fault";
 import type { APIKey, KeyStatus, Principal, Scope } from "./model";
 export const hasScope = (p: Principal, scope: Scope) =>
-  p.admin || (!!p.keyID && p.scopes.includes(scope));
-export const owner = (p: Principal) => (p.admin ? "system" : p.keyID!);
+  p.admin || !!p.userID || (!!p.keyID && p.scopes.includes(scope));
+export const owner = (p: Principal) =>
+  p.admin ? "system" : p.userID ? `user:${p.userID}` : (p.keyID ?? "");
 export const active = (key: APIKey, now = Date.now()) =>
   key.status === "enabled" &&
   (!key.expiresAt || Date.parse(key.expiresAt) > now);

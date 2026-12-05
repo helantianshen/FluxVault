@@ -1,6 +1,6 @@
 ---
 name: FluxVault
-description: 以文件列表和清晰状态为中心的单管理员文件工作台
+description: 以文件浏览和清晰状态为中心的文件工作台
 colors:
   accent: "#245fce"
   accent-hover: "#1d50b3"

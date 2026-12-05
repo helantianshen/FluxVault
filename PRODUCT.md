@@ -12,7 +12,7 @@ web
 
 ## Users
 
-单管理员维护文件、存储实例和 API Key。外部程序通过 Public API 使用文件托管服务，V1 不提供普通用户 Web 界面。
+管理员维护文件、存储实例、面板账号和 API Key。普通用户通过面板管理自己的文件。外部程序通过 Public API 使用文件托管服务。
 
 ## Product Purpose
 
@@ -28,7 +28,7 @@ web
 
 ## Brand Commitments
 
-项目目录名称为 FluxVault。2026-10-18 用户确认参考 RustFS Console 类管理台，以文件列表为中心，右侧查看详情。侧栏包含文件、存储实例、API Key、系统设置。用户已审查并认可该原型，同时要求适度增加切换和点击反馈。
+FluxVault 管理台以文件区为中心，右侧查看详情。管理员从侧栏访问文件、存储实例、API Key、用户管理和系统设置。
 
 ## Evidence on Hand
 
