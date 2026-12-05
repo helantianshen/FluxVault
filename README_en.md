@@ -22,6 +22,8 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 
 You can omit `sudo` when already running as root. Choose the panel, the API, or both, then select a release download source. For a split deployment, run the same script on each server and choose its component. To build and install from a source checkout, run `bash scripts/deploy/install.sh`.
 
+Enter a public-facing port (8080 by default), then open `http://SERVER_IP:8080`. The panel and API share the port when installed together. You can point a DNS A record at the server later and use the same port. Configure the domain and certificate from the settings menu when enabling HTTPS. For split deployments, enter the remote API address in the panel and set the API's `allowed_origin` to the panel's browser address.
+
 After installation, run `sudo fluxvault` from any directory, or simply `fluxvault` as root. The menu shows the installed versions, statuses, and addresses. Use it to update, start, stop, restart, configure, view logs, or uninstall. The settings menu lets you switch between direct, accelerated, and custom release downloads.
 
 ### Command reference
@@ -39,6 +41,7 @@ Run `fluxvault --help` for the command list or `fluxvault <command> --help` for 
 | `fluxvault start` / `fluxvault stop` / `fluxvault restart` | Start, stop, or restart the API |
 | `fluxvault panel-start` / `fluxvault panel-stop` | Enable or disable the panel |
 | `fluxvault reload` | Check and reload Nginx |
+| `fluxvault port` | Change the public-facing port |
 | `fluxvault logs api [-f]` / `fluxvault logs panel [-f]` | View API or panel logs, optionally following them |
 | `fluxvault config api` / `fluxvault config providers` | Edit and apply API configuration or storage credentials |
 | `fluxvault telegram [--ref NAME]` | Set the bot token and chat ID interactively. The default reference is `TG_ARCHIVE`. |

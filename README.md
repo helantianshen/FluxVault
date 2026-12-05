@@ -24,6 +24,8 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 
 已在 root 终端时可省略 `sudo`。在菜单中选择「只安装面板」「只安装 API」或「安装两者」，然后选择发行包下载源。分开部署时，两台服务器运行同一个脚本，各自选择所需组件。也可在源码目录运行 `bash scripts/deploy/install.sh`。
 
+安装时填写对外端口（默认 `8080`），完成后打开 `http://服务器IP:8080`。同机安装的面板与 API 共用该端口。域名可稍后添加 A 记录指向服务器，使用同一端口访问；配置 HTTPS 时再通过「修改设置」填写域名和证书。分开部署时，在面板填写另一台服务器的 API 地址，并在 API 配置中将 `allowed_origin` 设为面板的访问地址。
+
 安装后，在任意目录运行 `sudo fluxvault`，root 用户直接运行 `fluxvault`。菜单显示版本、状态和地址，提供更新、启停、重启、修改设置、日志和卸载。官方直连、默认加速和自定义加速在「修改设置 → 下载源」中切换。
 
 #### 查看命令
@@ -41,6 +43,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 | `fluxvault start` / `fluxvault stop` / `fluxvault restart` | 启动、停止或重启 API |
 | `fluxvault panel-start` / `fluxvault panel-stop` | 启用或停用面板 |
 | `fluxvault reload` | 检查并重载 Nginx |
+| `fluxvault port` | 修改对外服务端口 |
 | `fluxvault logs api [-f]` / `fluxvault logs panel [-f]` | 查看 API 或面板日志，加 `-f` 持续跟踪 |
 | `fluxvault config api` / `fluxvault config providers` | 编辑并应用 API 配置或存储凭据 |
 | `fluxvault telegram [--ref 名称]` | 交互配置 Bot Token 和 Chat ID，默认引用 `TG_ARCHIVE` |

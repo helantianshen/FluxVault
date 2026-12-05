@@ -72,6 +72,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -122,8 +123,10 @@ def ask_source(current=None):
         choice = ask("下载源", {v: k for k, v in choices.items()}[(current or {"mode": "direct"})["mode"]])
         if choice in choices:
             mode = choices[choice]
-            prefix = ask("HTTPS 加速前缀", (current or {}).get("prefix", "")) if mode == "custom" else None
-            return download_source(mode, prefix)
+            if mode == "custom":
+                return ask_valid("HTTPS 加速前缀", lambda prefix: download_source(mode, prefix),
+                                 (current or {}).get("prefix", ""))
+            return download_source(mode)
         print("请输入 1、2 或 3。")
 
 
@@ -240,6 +243,8 @@ def origin(value):
     if any(char.isspace() for char in value):
         raise ValueError("站点地址不能包含空白字符。")
     url = urlsplit(value)
+    if url.hostname == "0.0.0.0":
+        raise ValueError("0.0.0.0 是监听地址，不能作为浏览器访问地址。")
     if (
         url.scheme not in ("http", "https")
         or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?", url.netloc)
@@ -290,9 +295,11 @@ def render_nginx(state, api):
     sections = []
     for (host, port), site in sites.items():
         tls = site["scheme"] == "https"
+        port_only = not tls and host == "localhost" and state.get("entry_port") == port
+        listener = " default_server" if port_only else " ssl" if tls else ""
         lines = [
-            "server {", f"    listen {port}{' ssl' if tls else ''};",
-            f"    server_name {host};",
+            "server {", f"    listen {port}{listener};",
+            f"    server_name {'_' if port_only else host};",
             "    access_log /var/log/nginx/fluxvault-access.log;",
             "    error_log /var/log/nginx/fluxvault-error.log;",
             "    client_max_body_size 8m;",
@@ -409,7 +416,7 @@ def replace(undo, path, data, mode=0o644, gid=-1):
 def apply(state, api, providers, restart=False, binary=None):
     if state.get("panel", "").startswith("https://"):
         for value in state.get("defaults", {}).values():
-            if not value.startswith("https://"):
+            if value != "same-origin" and not value.startswith("https://"):
                 raise ValueError("HTTPS 面板的默认 API 地址也必须使用 HTTPS。")
     nginx = render_nginx(state, api)
     with changes() as undo:
@@ -453,36 +460,65 @@ def ask(label, default=""):
     return value or default
 
 
-def site_certificate(state, result):
-    url = urlsplit(result)
-    if url.scheme == "https" and url.hostname not in state["certificates"]:
-        state["certificates"][url.hostname] = [
-            cert_path(ask("TLS 证书链路径")), cert_path(ask("TLS 私钥路径")),
-        ]
+def ask_valid(label, validate, default=""):
+    while True:
+        value = ask(label, default)
+        try:
+            return validate(value)
+        except ValueError as error:
+            print(error, file=sys.stderr)
 
 
-def site_origin(state, label, default=""):
-    result = origin(ask(label, default))
-    site_certificate(state, result)
-    return result
+def ask_entry_port(reserved, current=None):
+    def validate(value):
+        if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
+            raise ValueError("请输入 1 到 65535 之间的端口号。")
+        port = int(value)
+        if port in reserved:
+            raise ValueError("该端口用于 API 内部回源，请选择其他端口。")
+        if port == current:
+            return port
+        with socket.socket() as listener:
+            try:
+                listener.bind(("0.0.0.0", port))
+            except OSError:
+                raise ValueError(f"端口 {port} 无法监听，请换一个端口。") from None
+        return port
+    return ask_valid("对外服务端口", validate, str(current or 8080))
+
+
+def display_origin(state, value):
+    parsed = urlsplit(value)
+    port = state.get("entry_port")
+    if port and parsed.scheme == "http" and parsed.hostname == "localhost" and (parsed.port or 80) == port:
+        return f"http://服务器IP:{port}"
+    return value
 
 
 def defaults(admin="", public=""):
     values = {}
     if admin:
-        values["admin"] = origin(admin)
+        values["admin"] = "same-origin" if admin == "same-origin" else origin(admin)
     if public:
-        values["public"] = origin(public)
+        values["public"] = "same-origin" if public == "same-origin" else origin(public)
     return values
 
 
 def fresh_api(state):
-    allowed = state.get("panel") or origin(ask("面板站点地址（供跨域访问）"))
+    allowed = state.get("panel", "")
     print("请先在目标 D1 数据库应用项目迁移。安装器将使用下面填写的数据库。")
-    account = ask("D1 Account ID")
-    database = ask("D1 Database ID")
-    token = ask_secret("D1 读写 API Token")
-    password = ask_secret("初始管理员密码（已有管理员时可留空）")
+    account = ask_valid("D1 Account ID", d1_account)
+    database = ask_valid("D1 Database ID", d1_database)
+    while True:
+        token = ask_secret("D1 读写 API Token").strip()
+        if token:
+            break
+        print("D1 API Token 不能为空。", file=sys.stderr)
+    while True:
+        password = ask_secret("初始管理员密码（已有管理员时可留空）")
+        if not password or 12 <= len(password.encode("utf-8")) <= 72:
+            break
+        print("初始管理员密码需要 12 到 72 字节。", file=sys.stderr)
     return {
         "mode": "d1", "public_address": "127.0.0.1:18080",
         "admin_address": "127.0.0.1:18081", "allowed_origin": allowed,
@@ -498,17 +534,28 @@ def ask_secret(label):
     return getpass.getpass(f"{label}: ")
 
 
+def d1_account(value):
+    if not re.fullmatch(r"[a-fA-F0-9]{32}", value):
+        raise ValueError("D1 Account ID 应为 32 位十六进制字符。")
+    return value
+
+
+def d1_database(value):
+    if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", value):
+        raise ValueError("D1 Database ID 应为 UUID。")
+    return value
+
+
 def validate_api(api):
     address(api["admin_address"])
     address(api["public_address"])
-    origin(api["allowed_origin"])
+    if api["allowed_origin"]:
+        origin(api["allowed_origin"])
     d1 = api["d1"]
-    if (
-        api["mode"] != "d1" or not re.fullmatch(r"[a-fA-F0-9]{32}", d1["account_id"])
-        or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", d1["database_id"])
-        or not d1["api_token"]
-    ):
-        raise ValueError("请检查 D1 Account ID、Database ID 和 API Token。")
+    d1_account(d1["account_id"])
+    d1_database(d1["database_id"])
+    if api["mode"] != "d1" or not d1["api_token"]:
+        raise ValueError("请使用 D1 模式并填写 D1 API Token。")
 
 
 def install(part, artifacts, release=None, state_override=None):
@@ -521,27 +568,31 @@ def install(part, artifacts, release=None, state_override=None):
         raise RuntimeError(f"{SITE} 已存在，请先核对现有 Nginx 配置。")
     api = load(API) if API.exists() else {}
     providers = load(PROVIDERS) if PROVIDERS.exists() else {}
-    if part != "api" and not state.get("panel"):
-        state["panel"] = site_origin(state, "面板对外地址，例如 https://panel.example.com")
-        if state.get("api") and not state.get("defaults"):
-            state["defaults"] = defaults(state["api"]["admin"], state["api"]["public"])
-    if part != "panel" and not state.get("api"):
-        admin = site_origin(state, "管理 API 对外地址", state.get("panel", ""))
-        public = site_origin(state, "公开 API 对外地址", admin)
-        state["api"] = {"admin": admin, "public": public}
+    add_panel = part != "api" and not state.get("panel")
+    add_api = part != "panel" and not state.get("api")
+    if add_panel or add_api:
+        if "entry_port" not in state:
+            reserved = {18080, 18081, *(int(api[key].rsplit(":", 1)[1])
+                                        for key in ("admin_address", "public_address") if key in api)}
+            state["entry_port"] = ask_entry_port(reserved)
+        entry = f"http://localhost:{state['entry_port']}"
+    if add_panel:
+        state["panel"] = entry
+    if add_api:
+        state["api"] = {"admin": entry, "public": entry}
         if not api:
             api = fresh_api(state)
         elif state.get("panel"):
             api["allowed_origin"] = state["panel"]
-    if part != "api" and "defaults" not in state:
+    if (add_panel or add_api) and state.get("panel") and not state.get("defaults"):
         known = state.get("api", {})
         if known:
-            state["defaults"] = defaults(known["admin"], known["public"])
+            state["defaults"] = {
+                role: "same-origin" if known[role] == state["panel"] else known[role]
+                for role in ("admin", "public")
+            }
         else:
-            state["defaults"] = defaults(ask("面板默认管理 API 地址，可留空"),
-                                         ask("面板默认公开 API 地址，可留空"))
-    elif part == "api" and state.get("panel") and not state.get("defaults"):
-        state["defaults"] = defaults(state["api"]["admin"], state["api"]["public"])
+            state["defaults"] = {}
     if part != "panel":
         validate_api(api)
         try:
@@ -574,6 +625,8 @@ def install(part, artifacts, release=None, state_override=None):
         replace(undo, CLI, incoming_cli.read_bytes(), 0o755)
         apply(state, api, providers, part != "panel", artifacts / "fluxvault-api" if part != "panel" else None)
     print("安装完成。运行 sudo fluxvault status 查看入口。")
+    if state.get("entry_port"):
+        print(f"浏览器访问：http://服务器IP:{state['entry_port']}")
     if part != "panel":
         print("设置 Telegram：sudo fluxvault telegram")
 
@@ -637,14 +690,14 @@ def summary(state):
     if state.get("api"):
         lines.extend([
             f"API {versions.get('api', '本地构建')} · {'运行中' if active(SERVICE) else '已停止'}",
-            f"管理 API：{state['api']['admin']}",
-            f"公开 API：{state['api']['public']}",
+            f"管理 API：{display_origin(state, state['api']['admin'])}",
+            f"公开 API：{display_origin(state, state['api']['public'])}",
         ])
     if state.get("panel"):
         running = not state.get("panel_paused") and active("nginx")
         lines.extend([
             f"面板 {versions.get('panel', '本地构建')} · {'运行中' if running else '已停止'}",
-            f"面板地址：{state['panel']}",
+            f"面板地址：{display_origin(state, state['panel'])}",
         ])
 
     def width(line):
@@ -670,6 +723,8 @@ def choose_component(state, allow_all=False):
 
 def config_menu(state):
     entries = []
+    if state.get("entry_port"):
+        entries.append(("修改对外端口", ("port",)))
     if state.get("api"):
         entries.extend([
             ("API 配置", ("config", "api")),
@@ -762,6 +817,8 @@ def uninstall(part, state):
     for name in targets:
         del state[name]
         state["versions"].pop(name, None)
+    if not installed_parts(state):
+        state.pop("entry_port", None)
     if "panel" in targets:
         state.pop("panel_paused", None)
     with tempfile.TemporaryDirectory(prefix=".uninstall-", dir=APP) as staging, changes() as undo:
@@ -846,6 +903,28 @@ def manage(args, state):
             args.public if args.public is not None else prior.get("public", ""),
         )
         apply(state, api, providers)
+    elif action == "port":
+        old_port = state.get("entry_port")
+        old_entry = f"http://localhost:{old_port}"
+        if not old_port or not (state.get("panel") == old_entry or old_entry in state.get("api", {}).values()):
+            raise ValueError("当前入口使用域名配置，请在修改站点地址时设置端口。")
+        reserved = {18080, 18081}
+        reserved.update(int(api[key].rsplit(":", 1)[1]) for key in ("admin_address", "public_address") if key in api)
+        port = ask_entry_port(reserved, current=old_port)
+        if port == old_port:
+            return
+        entry = f"http://localhost:{port}"
+        state["entry_port"] = port
+        if state.get("panel") == old_entry:
+            state["panel"] = entry
+        for role, value in state.get("api", {}).items():
+            if value == old_entry:
+                state["api"][role] = entry
+        restart = bool(api and api.get("allowed_origin") == old_entry)
+        if restart:
+            api["allowed_origin"] = entry
+        apply(state, api, providers, restart)
+        print(f"浏览器访问：http://服务器IP:{port}")
     elif action == "site":
         if not state.get(part):
             raise RuntimeError(f"{part} 尚未安装。")
@@ -856,12 +935,23 @@ def manage(args, state):
         if args.cert:
             state["certificates"][host] = [cert_path(args.cert), cert_path(args.key)]
         if part == "panel":
-            if api and api["allowed_origin"] == state["panel"]:
+            old_panel = state["panel"]
+            if api and api["allowed_origin"] == old_panel:
                 api["allowed_origin"] = value
                 restart = True
             else:
                 restart = False
             state["panel"] = value
+            connected = state.get("api", {})
+            if connected.get("admin") == connected.get("public") == old_panel:
+                state["api"] = {"admin": value, "public": value}
+                connected = state["api"]
+                for role, configured in state.get("defaults", {}).items():
+                    if configured == old_panel:
+                        state["defaults"][role] = "same-origin"
+            for role, configured in state.get("defaults", {}).items():
+                if configured == "same-origin" and connected.get(role) != value:
+                    state["defaults"][role] = connected.get(role, "")
         else:
             if not args.public:
                 raise ValueError("修改 API 入口时请同时指定 --public。")
@@ -874,8 +964,9 @@ def manage(args, state):
                 ]
             new_api = {"admin": value, "public": public}
             for role in ("admin", "public"):
-                if state.get("defaults", {}).get(role) == state["api"][role]:
-                    state["defaults"][role] = new_api[role]
+                configured = state.get("defaults", {}).get(role)
+                if configured == state["api"][role] or (configured == "same-origin" and state.get("panel") != new_api[role]):
+                    state["defaults"][role] = "same-origin" if state.get("panel") == new_api[role] else new_api[role]
             state["api"] = new_api
             restart = False
         apply(state, api, providers, restart)
@@ -912,7 +1003,7 @@ def manage(args, state):
 def main():
     parser = argparse.ArgumentParser(prog="fluxvault", description="安装和管理 Linux 上的 FluxVault API、面板与网关。")
     public_commands = ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop",
-                       "logs", "config", "panel", "site", "telegram", "update", "source", "uninstall")
+                       "logs", "config", "panel", "port", "site", "telegram", "update", "source", "uninstall")
     sub = parser.add_subparsers(dest="action", metavar="{" + ",".join(public_commands) + "}")
     for name in ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop"):
         sub.add_parser(name)
@@ -924,6 +1015,7 @@ def main():
     panel = sub.add_parser("panel", help="设置面板默认 API 地址")
     panel.add_argument("--admin")
     panel.add_argument("--public")
+    sub.add_parser("port", help="修改本机对外端口")
     site = sub.add_parser("site", help="修改面板或 API 对外地址")
     site.add_argument("part", choices=("api", "panel"))
     site.add_argument("address")
