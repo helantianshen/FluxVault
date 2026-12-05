@@ -36,7 +36,8 @@ export function FileDetails({
   const publicLink = publicFileLink(file, connection.public);
   const previewLink = publicImageLink(file, connection.public);
   const shortDownload = publicLink && shortPublicLink(file, publicLink);
-  const shortPreview = previewLink && shortPublicLink(file, previewLink, true);
+  const shortPreview = previewLink && shortPublicLink(file, previewLink, "p");
+  const imageShareLink = previewLink && shortPublicLink(file, previewLink, "i");
   const cache = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const remove = useMutation({
@@ -194,6 +195,26 @@ export function FileDetails({
             </Button>
           )}
           <p className="detail-help">可用于 Markdown：![图片说明](预览链接)</p>
+        </div>
+      )}
+      {imageShareLink && (
+        <div className="public-file-link">
+          <label className="field-label" htmlFor="image-share-link">
+            图片分享页
+          </label>
+          <input
+            id="image-share-link"
+            readOnly
+            value={imageShareLink}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <Button
+            variant="secondary"
+            onClick={() => copyShortLink(imageShareLink)}
+          >
+            <Copy />
+            复制图片分享链接
+          </Button>
         </div>
       )}
       <div className="lifecycle">

@@ -10,7 +10,7 @@ export function acceptsEntry(
   const host = url.hostname;
   if (host !== adminHost && host !== publicHost) return false;
   if (url.pathname === "/healthz") return true;
-  if (host === publicHost && /^\/[sp]\//.test(url.pathname)) return true;
+  if (host === publicHost && /^\/[spi]\//.test(url.pathname)) return true;
   const prefix = host === adminHost ? "/admin/v1" : "/api/v1";
   return url.pathname === prefix || url.pathname.startsWith(prefix + "/");
 }

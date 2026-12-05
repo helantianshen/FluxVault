@@ -10,10 +10,14 @@ function shortCode(id: string): string | null {
     .replace(/=+$/, "");
 }
 
-export function shortPublicLink(file: VaultFile, link: string, image = false) {
+export function shortPublicLink(
+  file: VaultFile,
+  link: string,
+  kind: "s" | "p" | "i" = "s",
+) {
   const code = shortCode(file.id);
   if (!code) return null;
-  return new URL(`/${image ? "p" : "s"}/${code}`, link).href;
+  return new URL(`/${kind}/${code}`, link).href;
 }
 
 /** 从公开入口生成稳定地址，缺少配置时不猜测管理域名 */

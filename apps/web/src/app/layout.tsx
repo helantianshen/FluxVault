@@ -267,8 +267,10 @@ export function Layout() {
           </AnimatePresence>
         </main>
         <footer className="app-footer" inert={narrow && menu}>
-          <span>FluxVault</span>
-          <span>统一文件管理 · 独立存储</span>
+          <span>
+            Powered by{" "}
+            <a href="https://github.com/helantianshen/FluxVault">FluxVault</a>
+          </span>
         </footer>
       </div>
     </div>

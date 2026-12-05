@@ -32,7 +32,7 @@ VITE_PUBLIC_API_URL=https://files.example.com \
 npm --prefix apps/web run build
 ```
 
-HTTP 部署同样可使用 `http://服务端IP:对应端口` 或 HTTP 域名。HTTPS 管理台应配置 HTTPS API。复制的公开链接使用当前设置的公开 API 地址，公开网关需转发 `/api/v1/`、`/s/` 和 `/p/`。Go 到 Telegram/GitHub 的请求使用官方 HTTPS；S3 使用实例 Secret 的 endpoint 协议。
+HTTP 部署同样可使用 `http://服务端IP:对应端口` 或 HTTP 域名。HTTPS 管理台应配置 HTTPS API。复制的公开链接使用当前设置的公开 API 地址，公开网关需转发 `/api/v1/`、`/s/`、`/p/` 和 `/i/`。Go 到 Telegram/GitHub 的请求使用官方 HTTPS；S3 使用实例 Secret 的 endpoint 协议。
 
 [Nginx 示例](../../config/nginx.example.conf) 同时监听 80 和 443，保留 Public/Admin 两个入口并通过 HTTP 回源；使用前替换域名和证书路径。`proxy_pass` 不带 URI 后缀，以保留原请求路径，参见 [Nginx 官方文档](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass)。网关不应启用绕过业务权限和状态检查的整页缓存。示例不是自动部署脚本。
 

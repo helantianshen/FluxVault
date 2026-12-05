@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { imageShare } from "./image-share";
 import { cors } from "hono/cors";
 import { ZodError } from "zod";
 import { Fault, notFound } from "../fault";
@@ -70,7 +71,7 @@ export function createApp(s: Services) {
   app.get("/healthz", (c) =>
     c.json({ status: "ok", mode: s.mode ?? "mock", backend: "worker-ts" }),
   );
-  app.get("/:kind{s|p}/:code", (c) => {
+  app.get("/:kind{s|p|i}/:code", (c) => {
     const code = c.req.param("code");
     if (!/^[A-Za-z0-9_-]{21}[AQgw]$/.test(code)) throw notFound();
     const hex = Array.from(
@@ -84,7 +85,9 @@ export function createApp(s: Services) {
       hex.slice(16, 20),
       hex.slice(20),
     ].join("-");
-    const suffix = c.req.param("kind") === "s" ? "content" : "preview/detail";
+    const kind = c.req.param("kind");
+    if (kind === "i") return imageShare(s.files, id);
+    const suffix = kind === "s" ? "content" : "preview/detail";
     return c.redirect(`/api/v1/files/${id}/${suffix}`, 307);
   });
   app.route("/admin/v1", adminRoutes(s, auth.consoleSession));

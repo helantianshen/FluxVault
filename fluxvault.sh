@@ -305,7 +305,7 @@ def render_nginx(state, api):
                           f"    ssl_certificate_key {cert_path(pair[1])};"])
         for role, pattern in (
             ("admin", "location ^~ /admin/v1/"),
-            ("public", "location ~ ^/(api/v1/|s/|p/)"),
+            ("public", "location ~ ^/(api/v1/|s/|p/|i/)"),
         ):
             if role in site["roles"]:
                 upstream = address(api[f"{role}_address"])

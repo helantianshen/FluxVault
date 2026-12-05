@@ -54,6 +54,12 @@ Run `fluxvault --help` for the command list or `fluxvault <command> --help` for 
 
 A custom acceleration prefix must use HTTPS and end with `/`. Release downloads are checked against their SHA-256 digest. When creating a Telegram storage instance in the web console, use the secret reference configured on the server.
 
+In the file details, copy an image share link to open a standalone preview page with an original download link. Use the image preview URL for Markdown embeds.
+
+## Windows Server
+
+Download `fluxvault-windows-amd64.zip` from [GitHub Releases](https://github.com/helantianshen/FluxVault/releases). It includes both `fluxvault-api.exe` and the complete static web panel in `panel`. You can run the API and host the panel with IIS or another web server on the same machine. [Windows deployment instructions (Chinese)](docs/specs/windows-deployment.md)
+
 ## Local development
 
 Use Go 1.26 or later, Node.js 24, and npm:

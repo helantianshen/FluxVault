@@ -133,7 +133,8 @@ export function LoginPage() {
         animate={{ opacity: 1 }}
         transition={{ duration: 0.24, delay: 0.14 }}
       >
-        FluxVault · 管理员控制台
+        Powered by{" "}
+        <a href="https://github.com/helantianshen/FluxVault">FluxVault</a>
       </motion.footer>
     </div>
   );

@@ -14,6 +14,23 @@ servers:
 security:
   - ApiKey: []
 paths:
+  /i/{code}:
+    get:
+      operationId: publicImageSharePage
+      summary: 打开公开图片分享页
+      description: 返回独立 HTML 页面，只允许匿名访问已就绪的公开图片。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ShortCode'
+      responses:
+        '200':
+          description: 图片分享页
+          content:
+            text/html:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Error'
   /s/{code}:
     get:
       operationId: publicDownloadShortLink

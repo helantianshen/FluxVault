@@ -56,6 +56,10 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 
 自定义加速前缀使用 HTTPS 并以 `/` 结尾。发行包下载后校验 SHA-256。在面板创建 Telegram 存储实例时，Secret 引用填服务器上配置的名称。
 
+### Windows Server 自托管
+
+从 [GitHub Releases](https://github.com/helantianshen/FluxVault/releases) 下载 `fluxvault-windows-amd64.zip`。包内包含 `fluxvault-api.exe` 和完整的 `panel` 静态面板，两者可以部署在同一台 Windows Server 上。[Windows 部署说明](docs/specs/windows-deployment.md)
+
 ### 本地开发
 
 需要 Go 1.26+、Node 24、npm 和 Python 3（迁移检查）。从项目根目录安装前端与工具依赖：
@@ -184,6 +188,8 @@ D1 Repository 与持久化管理员首次初始化已实现，配置填写入口
 在面板的 API 连接中设置公开 API 的 origin（不含路径），例如 `https://files.example.com`，即可生成公开文件直链。Go 本地入口为 `http://127.0.0.1:18080`，Worker 本地入口为 `http://127.0.0.1:8787`。构建变量 `VITE_PUBLIC_API_URL` 可预设该地址。
 
 公开文件详情可复制下载短链 `/s/<短码>`，支持预览的图片还可复制 `/p/<短码>`。短码由文件 ID 生成，在公开 API 的域名下转到下载或预览接口。
+
+「复制图片分享链接」生成独立网页 `/i/<短码>`。页面包含缩略预览、原图下载和 Powered by FluxVault 页脚。Markdown 内嵌图片继续使用图片预览链接。
 
 公开且 ready 的文件在详情中提供可复制地址：`{public-origin}/api/v1/files/{id}/content`。上传成功后选中该文件，移动端打开详情。API 上传响应保持原契约，调用方也可用响应的 `id` 组合上述地址；private 文件不提供匿名分享。
 

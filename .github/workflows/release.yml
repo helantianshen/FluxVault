@@ -1,4 +1,4 @@
-name: Linux release
+name: FluxVault release
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci --prefix apps/web
       - run: npm --prefix apps/web run build
-      - name: Build Linux packages
+      - name: Build Linux and Windows packages
         run: bash scripts/deploy/package.sh "$RUNNER_TEMP/fluxvault-release"
       - name: Verify standalone installer and panel
         run: |
@@ -59,7 +59,7 @@ jobs:
           runtime["urlopen"] = lambda *args, **kwargs: Response(payload)
           with tempfile.TemporaryDirectory() as tmp:
               path = Path(tmp) / "release"
-          release = ("v0.0.0", "https://example.com/fixture",
+              release = ("v0.0.0", "https://example.com/fixture",
                          hashlib.sha256(payload).hexdigest(), len(payload))
               installer["fetch_release"](release, {"mode": "direct"}, path)
               assert path.read_bytes() == payload
@@ -71,6 +71,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/fluxvault-release/*.tar.gz
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/fluxvault-release/*.tar.gz "$RUNNER_TEMP"/fluxvault-release/*.zip
           --verify-tag --generate-notes
-          --notes "Linux amd64 and arm64. Before installing or upgrading the API, apply the D1 migrations, including 0003_console_users.sql. Read the README for installation and update instructions."
+          --notes "Linux amd64 and arm64, plus Windows x64 (API executable and web panel). Before installing or upgrading the API, apply the D1 migrations, including 0003_console_users.sql. Read the README for installation and update instructions."

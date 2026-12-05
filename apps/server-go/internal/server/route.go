@@ -4,7 +4,6 @@
 package server
 
 import (
-	"encoding/base64"
 	"net/http"
 
 	"fluxvault/server-go/internal/fault"
@@ -16,7 +15,6 @@ import (
 	"fluxvault/server-go/internal/modules/storage"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 )
 
 // Handlers 汇集各模块已完成注入的协议处理对象
@@ -37,6 +35,7 @@ func NewRoutes(h Handlers, authentication *middleware.Auth, allowedOrigin string
 	public.GET("/healthz", health(h.Mode))
 	public.GET("/s/:code", shortLink("/content"))
 	public.GET("/p/:code", shortLink("/preview/detail"))
+	public.GET("/i/:code", h.Files.ShareImage)
 	api := public.Group("/api/v1")
 	api.GET("/files/:id/content", authentication.OptionalKey, h.Files.Download)
 	api.GET("/files/:id/preview", authentication.OptionalKey, h.Files.Preview)
@@ -71,14 +70,12 @@ func NewRoutes(h Handlers, authentication *middleware.Auth, allowedOrigin string
 
 func shortLink(suffix string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		code := c.Param("code")
-		raw, err := base64.RawURLEncoding.Strict().DecodeString(code)
-		id, parseErr := uuid.FromBytes(raw)
-		if len(code) != 22 || err != nil || parseErr != nil {
+		id := file.DecodeShortCode(c.Param("code"))
+		if id == "" {
 			httpx.Error(c, fault.NotFound())
 			return
 		}
-		c.Redirect(http.StatusTemporaryRedirect, "/api/v1/files/"+id.String()+suffix)
+		c.Redirect(http.StatusTemporaryRedirect, "/api/v1/files/"+id+suffix)
 	}
 }
 
