@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,23 +38,33 @@ func Run(c config.Config) error {
 		return err
 	}
 	defer public.Close()
-	admin, err := net.Listen("tcp", c.AdminAddress)
-	if err != nil {
-		return err
-	}
-	defer admin.Close()
 	servers := server.NewServers(routes, c.TransferTimeout())
+	listeners := []net.Listener{public}
+	if c.PublicAddress == c.AdminAddress {
+		servers[0].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/admin/v1/") {
+				routes.Admin.ServeHTTP(w, r)
+			} else {
+				routes.Public.ServeHTTP(w, r)
+			}
+		})
+		servers = servers[:1]
+	} else {
+		admin, err := net.Listen("tcp", c.AdminAddress)
+		if err != nil {
+			return err
+		}
+		defer admin.Close()
+		listeners = append(listeners, admin)
+	}
 
 	// 退出信号和任一服务异常都会进入同一关闭流程
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	errs := make(chan error, 2)
-	go func() {
-		errs <- servers[0].Serve(public)
-	}()
-	go func() {
-		errs <- servers[1].Serve(admin)
-	}()
+	for i, listener := range listeners {
+		go func() { errs <- servers[i].Serve(listener) }()
+	}
 	slog.Info("FluxVault 已启动", "mode", c.Mode, "public", c.PublicAddress, "admin", c.AdminAddress)
 	select {
 	case <-ctx.Done():

@@ -16,7 +16,9 @@ The SQLite, upload-limit, and self-hosted Telegram Bot API instructions require 
 
 ### Linux installer
 
-Supported on Linux amd64 and arm64 with systemd. The script checks the environment and installs Python 3.6+ or Nginx through apt, dnf, or yum if needed. Choose either command. You can omit `sudo` in a root shell.
+Separate ports are available from v0.1.6 or from a source checkout containing this feature. The console defaults to 8080 and the API defaults to 8081. Enter each port separately. Fresh installations use independent systemd services. Existing Nginx deployments keep their current endpoints on upgrade. An existing reverse proxy can provide a domain or HTTPS.
+
+Supported on Linux amd64 and arm64 with systemd. The script checks the environment and installs Python 3.6+ through apt, dnf, or yum if needed. Choose either command. You can omit `sudo` in a root shell.
 
 **Download directly from GitHub and run**
 
@@ -33,9 +35,9 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 **Install the API and console on one server**
 
 1. Choose the option to install both components, then choose a release download source. The installer verifies the SHA-256 digest of the package.
-2. Enter the public-facing port or press Enter to use `8080`. Allow that TCP port in your firewall or cloud security group where applicable. You can start with the server IP.
+2. Enter the console and API ports separately. The defaults are `8080` and `8081`. Allow both TCP ports in your firewall or cloud security group where applicable. You can start with the server IP.
 3. Choose SQLite to initialize `/var/lib/fluxvault/fluxvault.db` automatically. For D1, apply migrations first and enter the Account ID, Database ID, and a read/write API token. Upgrades keep the existing database. [D1 setup and migrations](docs/specs/d1.md)
-4. Enter the per-file upload limit (8 MiB by default), initial administrator password (12 to 72 bytes), and username (default `admin`). Open `http://SERVER_IP:8080` with the port you selected and sign in. If the database already contains an administrator, use that account. The console and API share this address.
+4. Enter the per-file upload limit (8 MiB by default), initial administrator password (12 to 72 bytes), and username (default `admin`). Open `http://SERVER_IP:8080` with the port you selected and sign in. If the database already contains an administrator, use that account. The console pre-fills the API port on the same host.
 5. Add a storage instance. For Telegram, configure the bot first, then upload and download a file from the console to check the connection. [Telegram storage](#telegram-storage)
 
 **Install the console and API on separate servers**
@@ -75,7 +77,7 @@ To use a domain, point DNS at the server. For HTTPS, configure the site address 
 
 1. Install the official Telegram Bot API server on the Go API host. Obtain `api_id` and `api_hash`, bind the service to loopback with `--local`, and set its file directory. Install the Bot API service separately, then use the FluxVault script to connect it. [Installation and startup example (Chinese)](docs/specs/provider-sdks.md#telegram-大文件)
 2. When migrating an existing bot from the cloud API, follow Telegram's `logOut` procedure. On Linux, run `sudo fluxvault telegram` and choose the self-hosted option. Enter the Bot API address (for example `http://127.0.0.1:8081`) and the file directory. Keep the same bot, chat ID, and secret reference to reuse the existing instance. [Telegram migration procedure](https://core.telegram.org/bots/api#logout)
-3. For example, run `sudo fluxvault upload-size 200` to set the Go API and Nginx to 200 MiB. Upload a file through that instance and download the original to verify the setup. On Windows, set `max_upload_mib` and the gateway request limit manually. [Windows settings (Chinese)](docs/specs/windows-deployment.md)
+3. For example, run `sudo fluxvault upload-size 200` to set the Go API to 200 MiB. Upload a file through that instance and download the original to verify the setup. On Windows, set `max_upload_mib` and the gateway request limit manually. [Windows settings (Chinese)](docs/specs/windows-deployment.md)
 
 ## Global management commands
 
@@ -95,9 +97,11 @@ Run `fluxvault --help` for the command list or `fluxvault <command> --help` for 
 | `fluxvault panel-start` / `fluxvault panel-stop` | Enable or disable the panel |
 | `fluxvault reload` | Check and reload Nginx |
 | `fluxvault port` | Change the public-facing port |
-| `fluxvault upload-size [MiB]` | Set the per-file limit and apply it to the API and Nginx |
+| `fluxvault upload-size [MiB]` | Set the per-file limit and apply it to the API |
 | `fluxvault logs api [-f]` / `fluxvault logs panel [-f]` | View API or panel logs, optionally following them |
 | `fluxvault config api` / `fluxvault config providers` | Edit and apply API configuration or storage credentials |
+| `fluxvault admin` / `fluxvault admin --reset-password` | Show the bootstrap administrator username or reset its password |
+| `fluxvault api-keys` | List key names, prefixes, scopes, and status. Full keys are shown when created or rotated |
 | `fluxvault telegram [--ref NAME]` | Set the bot token, chat ID, and Bot API mode. The default reference is `TG_ARCHIVE`. |
 | `fluxvault panel [--admin URL] [--public URL]` | Set the panel's default Admin and Public API addresses |
 | `fluxvault site panel URL [--cert CERT --key KEY]` | Change the panel URL and certificate |

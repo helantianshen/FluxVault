@@ -46,6 +46,14 @@ func (r *adminRepository) ListUsers(ctx context.Context) ([]auth.User, error) {
 	return query[auth.User](ctx, r.executor, "SELECT id,username,role FROM console_users WHERE deleted_at IS NULL ORDER BY username,id")
 }
 
+func (r *adminRepository) UpdateAdministratorPassword(ctx context.Context, hash string) error {
+	rows, err := query[auth.Administrator](ctx, r.executor, "UPDATE administrators SET password_hash=? WHERE id=1 RETURNING username", hash)
+	if err == nil && len(rows) == 0 {
+		return fault.NotFound()
+	}
+	return err
+}
+
 func (r *adminRepository) FindUser(ctx context.Context, value string, byName bool) (auth.User, error) {
 	column := "id"
 	if byName {

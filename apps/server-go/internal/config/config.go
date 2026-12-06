@@ -72,7 +72,7 @@ func (c Config) Validate() error {
 	passwordInvalid := (c.Mode == "mock" || c.AdminPassword != "") && (len(c.AdminPassword) < 12 || len(c.AdminPassword) > 72)
 	secretInvalid := len(c.JWTSecret) < 32
 	ttlInvalid := c.JWTTTL <= 0 || c.JWTTTL > 24*time.Hour
-	addressesConflict := c.PublicAddress == c.AdminAddress
+	addressesConflict := c.Mode == "mock" && c.PublicAddress == c.AdminAddress
 	if passwordInvalid || secretInvalid || ttlInvalid || addressesConflict || c.AdminUsername == "" || len(c.AdminUsername) > 120 {
 		return ErrInvalidSettings
 	}

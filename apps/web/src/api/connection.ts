@@ -43,6 +43,10 @@ export function loadConnection(): ApiConnection {
   function defaultOrigin(value: string | undefined) {
     try {
       if (value === "same-origin") return apiOrigin(location.origin);
+      if (value?.startsWith("same-host:")) {
+        const port = value.slice("same-host:".length);
+        return apiOrigin(`${location.protocol}//${location.hostname}:${port}`);
+      }
       return value ? apiOrigin(value) : "";
     } catch {
       return "";

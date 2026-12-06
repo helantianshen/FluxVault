@@ -35,7 +35,6 @@ case "${1-}" in
         fi
         packages=()
         [[ -n $python ]] || packages+=(python3)
-        command -v nginx >/dev/null || packages+=(nginx)
         if (( ${#packages[@]} )); then
             printf '正在安装缺少的依赖：%s\n' "${packages[*]}"
             if command -v apt-get >/dev/null; then
@@ -65,6 +64,8 @@ import fcntl
 import getpass
 import grp
 import hashlib
+from http.server import SimpleHTTPRequestHandler, HTTPServer
+from socketserver import ThreadingMixIn
 import json
 import os
 from pathlib import Path
@@ -77,7 +78,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import termios
 import time
+import tty
 import unicodedata
 from urllib.parse import urlsplit
 from urllib.request import build_opener, ProxyHandler, Request, urlopen
@@ -97,6 +100,8 @@ SITE = Path("/etc/nginx/conf.d/fluxvault.conf")
 UNIT = Path("/etc/systemd/system/fluxvault-api.service")
 CLI = Path("/usr/local/bin/fluxvault")
 SERVICE = "fluxvault-api.service"
+PANEL_SERVICE = "fluxvault-panel.service"
+PANEL_UNIT = UNIT.with_name(PANEL_SERVICE)
 LOCAL = build_opener(ProxyHandler({}))
 REPO = "helantianshen/FluxVault"
 DEFAULT_PROXY = "https://gh-proxy.com/"
@@ -270,9 +275,9 @@ def cert_path(value):
 
 
 def address(value):
-    match = re.fullmatch(r"127\.0\.0\.1:([0-9]+)", value)
+    match = re.fullmatch(r"(?:127\.0\.0\.1|0\.0\.0\.0):([0-9]+)", value)
     if not match or not 1 <= int(match[1]) <= 65535:
-        raise ValueError("脚本部署的 API 回源地址必须为 127.0.0.1:端口。")
+        raise ValueError("API 监听地址必须为 127.0.0.1:端口或 0.0.0.0:端口。")
     return f"127.0.0.1:{int(match[1])}"
 
 
@@ -357,11 +362,15 @@ def check_nginx():
 
 
 def reload_nginx():
-    if active("nginx"):
-        run("systemctl", "reload", "nginx")
-    else:
-        run("systemctl", "enable", "nginx")
-        run("systemctl", "start", "nginx")
+    try:
+        if active("nginx"):
+            run("systemctl", "reload", "nginx")
+        else:
+            run("systemctl", "start", "nginx")
+            run("systemctl", "enable", "nginx")
+    except subprocess.CalledProcessError:
+        subprocess.run(["journalctl", "-u", "nginx", "-n", "30", "--no-pager"], check=False)
+        raise
 
 
 def ready(api):
@@ -429,10 +438,10 @@ def apply(state, api, providers, restart=False, binary=None):
         for value in state.get("defaults", {}).values():
             if value != "same-origin" and not value.startswith("https://"):
                 raise ValueError("HTTPS 面板的默认 API 地址也必须使用 HTTPS。")
-    nginx = render_nginx(state, api)
     with changes() as undo:
-        replace(undo, SITE, nginx)
-        check_nginx()
+        if not state.get("standalone"):
+            replace(undo, SITE, render_nginx(state, api))
+            check_nginx()
         if restart:
             api_was_active = subprocess.run(["systemctl", "is-active", "--quiet", SERVICE]).returncode == 0
             undo.append(lambda: run("systemctl", "restart" if api_was_active else "stop", SERVICE))
@@ -463,7 +472,70 @@ def apply(state, api, providers, restart=False, binary=None):
             payload = state.get("defaults", {})
             replace(undo, PANEL / "fluxvault-config.js", b"globalThis.FLUXVAULT_CONFIG = " + json_bytes(payload).rstrip() + b";\n")
         replace(undo, STATE, json_bytes(state), 0o600)
-        reload_nginx()
+        if state.get("standalone"):
+            if state.get("panel"):
+                apply_panel(state, undo)
+        else:
+            reload_nginx()
+
+
+def apply_panel(state, undo):
+    was_active = active(PANEL_SERVICE)
+    was_enabled = subprocess.run(["systemctl", "is-enabled", "--quiet", PANEL_SERVICE]).returncode == 0
+    undo.append(lambda: run("systemctl", "restart" if was_active else "stop", PANEL_SERVICE))
+    undo.append(lambda: run("systemctl", "enable" if was_enabled else "disable", PANEL_SERVICE))
+    undo.append(lambda: run("systemctl", "daemon-reload"))
+    port = state["panel_port"]
+    unit = f"""[Unit]
+Description=FluxVault Panel
+After=network.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory={PANEL}
+ExecStart={CLI} _serve-panel {port}
+NoNewPrivileges=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+"""
+    replace(undo, PANEL_UNIT, unit.encode())
+    run("systemctl", "daemon-reload")
+    if state.get("panel_paused"):
+        run("systemctl", "disable", "--now", PANEL_SERVICE)
+    else:
+        run("systemctl", "restart", PANEL_SERVICE)
+        for _ in range(20):
+            try:
+                with LOCAL.open(f"http://127.0.0.1:{port}/fluxvault-config.js", timeout=1) as response:
+                    if response.read(16384).startswith(b"globalThis.FLUXVAULT_CONFIG"):
+                        break
+            except OSError:
+                pass
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("面板健康检查失败，请查看 journalctl -u fluxvault-panel。")
+        run("systemctl", "enable", PANEL_SERVICE)
+
+
+def serve_panel(port):
+    os.chdir(PANEL)
+
+    class Handler(SimpleHTTPRequestHandler):
+        def list_directory(self, path):
+            self.send_error(404)
+
+        def send_head(self):
+            path = urlsplit(self.path).path
+            if not path.startswith("/assets/") and not Path(self.translate_path(path)).is_file():
+                self.path = "/index.html"
+            return super().send_head()
+
+    class Server(ThreadingMixIn, HTTPServer):
+        daemon_threads = True
+
+    Server(("0.0.0.0", port), Handler).serve_forever()
 
 
 def ask(label, default=""):
@@ -480,7 +552,7 @@ def ask_valid(label, validate, default=""):
             print(error, file=sys.stderr)
 
 
-def ask_entry_port(reserved, current=None):
+def ask_entry_port(reserved, current=None, label="对外服务端口", default=8080):
     def validate(value):
         if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
             raise ValueError("请输入 1 到 65535 之间的端口号。")
@@ -495,7 +567,7 @@ def ask_entry_port(reserved, current=None):
             except OSError:
                 raise ValueError(f"端口 {port} 无法监听，请换一个端口。") from None
         return port
-    return ask_valid("对外服务端口", validate, str(current or 8080))
+    return ask_valid(label, validate, str(current or default))
 
 
 def display_origin(state, value):
@@ -537,11 +609,7 @@ def fresh_api(state):
     upload_mib = ask_valid("单文件上传上限（MiB）", upload_size, str(DEFAULT_UPLOAD_MIB))
     needs_password = choice == "1" and not Path(SQLITE_PATH).is_file()
     label = "初始管理员密码" if needs_password else "初始管理员密码（已有管理员时可留空）"
-    while True:
-        password = ask_secret(label)
-        if 12 <= len(password.encode("utf-8")) <= 72 or (not needs_password and not password):
-            break
-        print("初始管理员密码需要 12 到 72 字节。", file=sys.stderr)
+    password = ask_admin_password(label, optional=not needs_password)
     return {
         "public_address": "127.0.0.1:18080",
         "admin_address": "127.0.0.1:18081", "allowed_origin": allowed,
@@ -556,6 +624,45 @@ def ask_secret(label):
     if not sys.stdin.isatty():
         raise RuntimeError("请输入凭据前，请从交互式终端运行该命令。")
     return getpass.getpass(f"{label}: ")
+
+
+def masked_password(label):
+    if not sys.stdin.isatty():
+        raise RuntimeError("请在交互式终端输入密码。")
+    fd = sys.stdin.fileno()
+    prior = termios.tcgetattr(fd)
+    value = []
+    print(f"{label}: ", end="", flush=True)
+    try:
+        tty.setcbreak(fd)
+        while True:
+            char = sys.stdin.read(1)
+            if char in ("\r", "\n"):
+                return "".join(value)
+            if char in ("", "\x04"):
+                raise EOFError("密码输入已结束。")
+            if char in ("\x08", "\x7f") and value:
+                value.pop()
+                print("\b \b", end="", flush=True)
+            elif char.isprintable() and char not in ("\x08", "\x7f"):
+                value.append(char)
+                print("*", end="", flush=True)
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, prior)
+        print()
+
+
+def ask_admin_password(label, optional=False):
+    while True:
+        password = masked_password(label)
+        if optional and not password:
+            return ""
+        if not 12 <= len(password.encode("utf-8")) <= 72:
+            print("管理员密码需要 12 到 72 字节。", file=sys.stderr)
+        elif password == masked_password("再次输入管理员密码"):
+            return password
+        else:
+            print("两次密码不一致，请重新输入。", file=sys.stderr)
 
 
 def d1_account(value):
@@ -605,7 +712,7 @@ def telegram_files_root(value):
 def validate_api(api):
     address(api["admin_address"])
     address(api["public_address"])
-    if api["allowed_origin"]:
+    if api["allowed_origin"] and not re.fullmatch(r"same-host:[0-9]{1,5}", api["allowed_origin"]):
         origin(api["allowed_origin"])
     api_upload_mib(api)
     if api["mode"] == "sqlite":
@@ -623,8 +730,6 @@ def validate_api(api):
 
 
 def install(part, artifacts, release=None, state_override=None):
-    if not Path("/etc/nginx/conf.d").is_dir():
-        raise RuntimeError("未找到 Nginx 的 conf.d 目录。")
     state = state_override if state_override is not None else (
         load(STATE) if STATE.exists() else {"certificates": {}}
     )
@@ -634,15 +739,34 @@ def install(part, artifacts, release=None, state_override=None):
     providers = load(PROVIDERS) if PROVIDERS.exists() else {}
     add_panel = part != "api" and not state.get("panel")
     add_api = part != "panel" and not state.get("api")
-    if add_panel or add_api:
+    if not installed_parts(state):
+        state["standalone"] = True
+    if state.get("standalone"):
+        if add_panel:
+            state["panel_port"] = ask_entry_port({state.get("api_port")}, label="面板端口")
+            state["panel"] = f"http://localhost:{state['panel_port']}"
+        if add_api:
+            state["api_port"] = ask_entry_port({state.get("panel_port")}, label="API 端口", default=8081)
+            entry = f"http://localhost:{state['api_port']}"
+            state["api"] = {"admin": entry, "public": entry}
+            if not api:
+                api = fresh_api(state)
+            api["admin_address"] = api["public_address"] = f"0.0.0.0:{state['api_port']}"
+            api["allowed_origin"] = ""
+        if state.get("panel") and state.get("api") and (add_panel or add_api):
+            state["defaults"] = {"admin": f"same-host:{state['api_port']}", "public": f"same-host:{state['api_port']}"}
+            api["allowed_origin"] = f"same-host:{state['panel_port']}"
+    elif add_panel or add_api:
         if "entry_port" not in state:
             reserved = {18080, 18081, *(int(api[key].rsplit(":", 1)[1])
                                         for key in ("admin_address", "public_address") if key in api)}
             state["entry_port"] = ask_entry_port(reserved)
         entry = f"http://localhost:{state['entry_port']}"
-    if add_panel:
+        if part == "all":
+            print(f"面板与 API 共用对外端口 {state['entry_port']}。")
+    if add_panel and not state.get("standalone"):
         state["panel"] = entry
-    if add_api:
+    if add_api and not state.get("standalone"):
         state["api"] = {"admin": entry, "public": entry}
         if not api:
             api = fresh_api(state)
@@ -687,11 +811,18 @@ def install(part, artifacts, release=None, state_override=None):
             undo.append(lambda: PANEL.rename(next_panel))
         incoming_cli = artifacts / "fluxvault" if release else Path(__file__)
         replace(undo, CLI, incoming_cli.read_bytes(), 0o755)
-        apply(state, api, providers, part != "panel", artifacts / "fluxvault-api" if part != "panel" else None)
+        apply(state, api, providers, part != "panel" or (add_panel and bool(state.get("api"))),
+              artifacts / "fluxvault-api" if part != "panel" else None)
     print("安装完成。运行 sudo fluxvault status 查看入口。")
     if state.get("entry_port"):
         print(f"浏览器访问：http://服务器IP:{state['entry_port']}")
+    if state.get("standalone"):
+        if state.get("panel"):
+            print(f"面板：http://服务器IP:{state['panel_port']}")
+        if state.get("api"):
+            print(f"API：http://服务器IP:{state['api_port']}")
     if part != "panel":
+        print(f"API 内部监听：管理 {api['admin_address']}，公开 {api['public_address']}")
         print("设置 Telegram：sudo fluxvault telegram")
 
 
@@ -704,6 +835,8 @@ def install_release(part, state, tag=None, update=False):
             raise ValueError(f"{part} 尚未安装。")
     release = release_info(tag)
     version = release[0]
+    if not installed_parts(state) and tuple(map(int, version[1:].split("."))) < (0, 1, 6):
+        raise ValueError("独立端口安装需要 v0.1.6 或更新的发行包。")
     targets = ("api", "panel") if part == "all" else (part,)
     def version_key(value):
         return tuple(map(int, value[1:].split(".")))
@@ -761,7 +894,7 @@ def summary(state):
             f"单文件上传上限：{api_upload_mib(api)} MiB",
         ])
     if state.get("panel"):
-        running = not state.get("panel_paused") and active("nginx")
+        running = not state.get("panel_paused") and active(PANEL_SERVICE if state.get("standalone") else "nginx")
         lines.extend([
             f"面板 {versions.get('panel', '本地构建')} · {'运行中' if running else '已停止'}",
             f"面板地址：{display_origin(state, state['panel'])}",
@@ -790,18 +923,27 @@ def choose_component(state, allow_all=False):
 
 def config_menu(state):
     entries = []
+    if state.get("standalone"):
+        entries.extend((f"修改{label}端口", ("port", part))
+                       for part, label in (("panel", "面板"), ("api", "API")) if state.get(part))
     if state.get("entry_port"):
         entries.append(("修改对外端口", ("port",)))
     if state.get("api"):
         entries.extend([
             ("API 配置", ("config", "api")),
+            ("查看管理员账号", ("admin",)),
+            ("查看 API Key", ("api-keys",)),
+            ("重置管理员密码", ("admin", "--reset-password")),
             ("上传大小", ("upload-size",)),
             ("存储凭据", ("config", "providers")),
             ("Telegram 配置", ("telegram",)),
-            ("API 对外地址和证书", None),
         ])
+        if not state.get("standalone"):
+            entries.append(("API 对外地址和证书", None))
     if state.get("panel"):
-        entries.extend([("面板默认 API 地址", None), ("面板站点地址和证书", None)])
+        entries.append(("面板默认 API 地址", None))
+        if not state.get("standalone"):
+            entries.append(("面板站点地址和证书", None))
     entries.append(("下载源（直连／默认加速／自定义）", ("source",)))
     for index, (label, _) in enumerate(entries, 1):
         print(f"{index} {label}")
@@ -860,7 +1002,7 @@ def menu(parser):
                     command = ("restart" if choice == "3" else "stop" if active(SERVICE) else "start",)
                 elif part == "panel":
                     command = ("reload" if choice == "3" else
-                               "panel-start" if state.get("panel_paused") or not active("nginx") else "panel-stop",)
+                               "panel-start" if state.get("panel_paused") or not active(PANEL_SERVICE if state.get("standalone") else "nginx") else "panel-stop",)
             elif choice == "4":
                 command = config_menu(state)
             if command:
@@ -890,7 +1032,8 @@ def uninstall(part, state):
     if "panel" in targets:
         state.pop("panel_paused", None)
     with tempfile.TemporaryDirectory(prefix=".uninstall-", dir=APP) as staging, changes() as undo:
-        undo.append(reload_nginx)
+        if not state.get("standalone"):
+            undo.append(reload_nginx)
         def move(path, target):
             if path.exists():
                 path.rename(target)
@@ -913,18 +1056,30 @@ def uninstall(part, state):
             move(APP / "fluxvault-api", Path(staging) / "api")
             run("systemctl", "daemon-reload")
         if "panel" in targets:
+            if state.get("standalone") and PANEL_UNIT.exists():
+                if active(PANEL_SERVICE):
+                    undo.append(lambda: run("systemctl", "start", PANEL_SERVICE))
+                if subprocess.run(["systemctl", "is-enabled", "--quiet", PANEL_SERVICE]).returncode == 0:
+                    undo.append(lambda: run("systemctl", "enable", PANEL_SERVICE))
+                run("systemctl", "disable", "--now", PANEL_SERVICE)
+                data = PANEL_UNIT.read_bytes()
+                undo.append(lambda: run("systemctl", "daemon-reload"))
+                undo.append(lambda: atomic(PANEL_UNIT, data))
+                PANEL_UNIT.unlink()
+                run("systemctl", "daemon-reload")
             move(PANEL, Path(staging) / "panel")
         if installed_parts(state):
             apply(state, load(API) if API.exists() else {}, {})
         else:
             # 通过同目录副本恢复文件，支持 /etc 与 /opt 使用不同文件系统。
-            for path in (SITE, CLI):
+            for path in ((CLI,) if state.get("standalone") else (SITE, CLI)):
                 data, mode = path.read_bytes(), path.stat().st_mode & 0o777
                 undo.append(lambda p=path, d=data, m=mode: atomic(p, d, m))
                 path.unlink()
             replace(undo, STATE, json_bytes(state), 0o600)
-            run("nginx", "-t")
-            reload_nginx()
+            if not state.get("standalone"):
+                check_nginx()
+                reload_nginx()
     print("卸载完成。私有配置保留在 /etc/fluxvault。")
 
 
@@ -939,13 +1094,16 @@ def manage(args, state):
                 print(role + ": " + json.dumps(state[role], ensure_ascii=False), flush=True)
         for role, version in state.get("versions", {}).items():
             print(f"{role} 版本: {version}", flush=True)
-        units = ["nginx"] + ([SERVICE] if state.get("api") else [])
+        units = ([PANEL_SERVICE] if state.get("panel") else []) if state.get("standalone") else ["nginx"]
+        units += [SERVICE] if state.get("api") else []
         run("systemctl", "--no-pager", "status", *units)
     elif action == "logs":
         if part == "api":
             if not api:
                 raise RuntimeError("API 尚未安装。")
             run("journalctl", "-u", SERVICE, "-n", "80", "-f" if args.follow else "--no-pager")
+        elif state.get("standalone"):
+            run("journalctl", "-u", PANEL_SERVICE, "-n", "80", "-f" if args.follow else "--no-pager")
         else:
             run("tail", "-n", "80", *(["-F"] if args.follow else []), "/var/log/nginx/fluxvault-error.log")
     elif action in ("start", "stop", "restart"):
@@ -955,8 +1113,11 @@ def manage(args, state):
         if action != "stop":
             ready(api)
     elif action == "reload":
-        check_nginx()
-        reload_nginx()
+        if state.get("standalone"):
+            apply(state, api, providers)
+        else:
+            check_nginx()
+            reload_nginx()
     elif action in ("panel-start", "panel-stop"):
         if not state.get("panel"):
             raise RuntimeError("面板尚未安装。")
@@ -972,6 +1133,30 @@ def manage(args, state):
         )
         apply(state, api, providers)
     elif action == "port":
+        if state.get("standalone"):
+            component = args.part or choose_component(state)
+            if not component or not state.get(component):
+                raise ValueError("请选择已安装的组件。")
+            key = component + "_port"
+            other = "panel_port" if component == "api" else "api_port"
+            old = state[key]
+            port = ask_entry_port({state.get(other)}, current=old, label="新端口")
+            if port == old:
+                return
+            state[key] = port
+            entry = f"http://localhost:{port}"
+            if component == "api":
+                state["api"] = {"admin": entry, "public": entry}
+                api["admin_address"] = api["public_address"] = f"0.0.0.0:{port}"
+                for role, value in state.get("defaults", {}).items():
+                    if value == f"same-host:{old}":
+                        state["defaults"][role] = f"same-host:{port}"
+            else:
+                state["panel"] = entry
+                if api.get("allowed_origin") == f"same-host:{old}":
+                    api["allowed_origin"] = f"same-host:{port}"
+            apply(state, api, providers, restart=bool(state.get("api")))
+            return
         old_port = state.get("entry_port")
         old_entry = f"http://localhost:{old_port}"
         if not old_port or not (state.get("panel") == old_entry or old_entry in state.get("api", {}).values()):
@@ -993,6 +1178,20 @@ def manage(args, state):
             api["allowed_origin"] = entry
         apply(state, api, providers, restart)
         print(f"浏览器访问：http://服务器IP:{port}")
+    elif action in ("admin", "api-keys"):
+        if not state.get("api"):
+            raise RuntimeError("API 尚未安装。")
+        command = ["runuser", "-u", "fluxvault", "--", str(APP / "fluxvault-api"), "-config", str(API)]
+        if action == "api-keys":
+            run(*command, "-list-api-keys")
+        elif args.reset_password:
+            password = ask_admin_password("新管理员密码")
+            subprocess.run(command + ["-reset-admin-password"], input=password.encode("utf-8"), check=True)
+            run("systemctl", "restart", SERVICE)
+            ready(api)
+            print("管理员密码已更新。")
+        else:
+            run(*command, "-show-admin")
     elif action == "upload-size":
         if not state.get("api"):
             raise RuntimeError("API 尚未安装。")
@@ -1003,6 +1202,8 @@ def manage(args, state):
         apply(state, api, providers, restart=True)
         print(f"单文件上传上限已设置为 {value} MiB。云端 Telegram 实例仍最多 20 MiB。")
     elif action == "site":
+        if state.get("standalone"):
+            raise ValueError("独立部署请通过外部反向代理配置 HTTPS。")
         if not state.get(part):
             raise RuntimeError(f"{part} 尚未安装。")
         value = origin(args.address)
@@ -1090,9 +1291,12 @@ def manage(args, state):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "_serve-panel":
+        serve_panel(int(sys.argv[2]))
+        return
     parser = argparse.ArgumentParser(prog="fluxvault", description="安装和管理 Linux 上的 FluxVault API、面板与网关。")
     public_commands = ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop",
-                       "logs", "config", "panel", "port", "upload-size", "site", "telegram", "update", "source", "uninstall")
+                       "logs", "config", "admin", "api-keys", "panel", "port", "upload-size", "site", "telegram", "update", "source", "uninstall")
     sub = parser.add_subparsers(dest="action", metavar="{" + ",".join(public_commands) + "}")
     for name in ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop"):
         sub.add_parser(name)
@@ -1104,7 +1308,11 @@ def main():
     panel = sub.add_parser("panel", help="设置面板默认 API 地址")
     panel.add_argument("--admin")
     panel.add_argument("--public")
-    sub.add_parser("port", help="修改本机对外端口")
+    ports = sub.add_parser("port", help="修改本机对外端口")
+    ports.add_argument("part", nargs="?", choices=("api", "panel"))
+    admin = sub.add_parser("admin", help="查看初始管理员账号或重置密码")
+    admin.add_argument("--reset-password", action="store_true")
+    sub.add_parser("api-keys", help="查看 API Key 名称、前缀、权限和状态")
     upload = sub.add_parser("upload-size", help="设置 API 单文件上传上限（MiB）")
     upload.add_argument("mib", nargs="?", type=upload_size)
     site = sub.add_parser("site", help="修改面板或 API 对外地址")
@@ -1171,8 +1379,6 @@ def dispatch(args, parser):
         elif args.action == "_release":
             if not Path("/run/systemd/system").is_dir() or not shutil.which("systemctl"):
                 raise RuntimeError("发行包安装需要运行 systemd 的 Linux 服务器。")
-            if not shutil.which("nginx") or not Path("/etc/nginx/conf.d").is_dir():
-                raise RuntimeError("请先安装 Nginx，并启用 /etc/nginx/conf.d/*.conf。")
             state = load(STATE) if STATE.exists() else {"certificates": {}}
             state["download_source"] = ask_source(state.get("download_source"))
             install_release(args.part, state, args.tag)

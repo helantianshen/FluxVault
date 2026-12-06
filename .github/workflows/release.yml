@@ -35,7 +35,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/fluxvault-release/fluxvault-linux-amd64.tar.gz" -C "$stage"
           cmp ./fluxvault.sh "$stage/fluxvault"
           LC_ALL=C "$stage/fluxvault-api" -help
-          printf '0.0.0.0\n18081\n18781\n' | sudo bash ./fluxvault.sh _install panel "$stage"
+          printf '18781\n' | sudo bash ./fluxvault.sh _install panel "$stage"
           curl --fail --silent --show-error --retry 5 --retry-connrefused -H 'Host: server.example.com' http://127.0.0.1:18781/ | grep -F 'FluxVault'
           curl --fail --silent --show-error http://127.0.0.1:18781/fluxvault-config.js | grep -F 'globalThis.FLUXVAULT_CONFIG'
           sudo fluxvault status

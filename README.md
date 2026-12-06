@@ -16,6 +16,8 @@ FluxVault 支持将文件存放在 Telegram、GitHub Releases 和 S3 兼容存�
 
 ### Linux 一键安装
 
+独立端口安装适用于 v0.1.6 或更新版本，也可从包含此功能的源码安装。面板默认监听 8080，API 默认监听 8081。同机安装分别填写这两个端口，新装使用各自的 systemd 服务。已有 Nginx 部署升级时沿用原入口。需要域名或 HTTPS 时，可使用现有反向代理。
+
 支持运行 systemd 的 Linux amd64 和 arm64。安装器检查环境，并通过 apt、dnf 或 yum 补装缺少的 Python 3.6+ 和 Nginx。以下两条命令任选一条，已在 root 终端时可省略 `sudo`。
 
 **从 GitHub 直连下载并运行**
@@ -33,9 +35,9 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 **同一台服务器安装 API 和面板**
 
 1. 选择「安装 API 和面板」，再选发行包下载源。安装器会校验下载包的 SHA-256。
-2. 填写对外端口，直接回车使用 `8080`。如有防火墙或云安全组，放行该 TCP 端口。可以先用服务器 IP 访问。
+2. 分别填写面板端口和 API 端口，默认 `8080` 和 `8081`。如有防火墙或云安全组，放行所选 TCP 端口。可以先用服务器 IP 访问。
 3. 元数据库选 SQLite，安装器会在 `/var/lib/fluxvault/fluxvault.db` 自动建库。若选 D1，先完成迁移，再填 Account ID、Database ID 和读写 API Token。已有 D1 安装升级时沿用原数据库。 [D1 配置与迁移](docs/specs/d1.md)
-4. 填写单文件上传上限（默认 8 MiB）、初始管理员密码（12 至 72 字节）和用户名（默认 `admin`）。安装完成后打开 `http://服务器IP:8080`（替换为实际端口），用刚设置的账号登录。连接已有管理员的数据库时用原账号。面板和 API 共用此地址。
+4. 填写单文件上传上限（默认 8 MiB）、初始管理员密码（12 至 72 字节）和用户名（默认 `admin`）。安装完成后打开 `http://服务器IP:8080`（替换为实际端口），用刚设置的账号登录。连接已有管理员的数据库时用原账号。面板会预填同一主机上的 API 端口。
 5. 登录后按需添加存储实例。使用 Telegram 时，按照下方步骤先配置 Bot，再到面板上传一个文件，确认能下载。 [Telegram 存储](#telegram-存储)
 
 **面板与 API 分开安装**
@@ -75,7 +77,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 
 1. 在 Go API 所在的服务器安装官方 Telegram Bot API 程序，申请 `api_id` 和 `api_hash`，以 `--local` 模式监听本机，并设置文件目录。FluxVault 的安装脚本负责连接该服务，Bot API 程序需要单独安装。 [安装与启动示例](docs/specs/provider-sdks.md#telegram-大文件)
 2. 如果继续用现有 Bot，从云端迁移时按 Telegram 的 `logOut` 流程切换。在 Linux 运行 `sudo fluxvault telegram`，选择「自托管 Bot API」，填服务地址（如 `http://127.0.0.1:8081`）和文件目录。使用原 Bot、Chat ID 和 Secret 引用可继续使用原实例。 [Telegram 切换说明](https://core.telegram.org/bots/api#logout)
-3. 运行 `sudo fluxvault upload-size 200`，将 Go API 和 Nginx 的上限设为 200 MiB。然后在面板选择该 Telegram 实例，上传后下载原文件检查。Windows 手动设置 `max_upload_mib` 和网关的请求上限。 [Windows 配置](docs/specs/windows-deployment.md)
+3. 运行 `sudo fluxvault upload-size 200`，将 Go API 的上限设为 200 MiB。然后在面板选择该 Telegram 实例，上传后下载原文件检查。Windows 手动设置 `max_upload_mib` 和网关的请求上限。 [Windows 配置](docs/specs/windows-deployment.md)
 
 ## 全局管理命令
 
@@ -95,9 +97,11 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 | `fluxvault panel-start` / `fluxvault panel-stop` | 启用或停用面板 |
 | `fluxvault reload` | 检查并重载 Nginx |
 | `fluxvault port` | 修改对外服务端口 |
-| `fluxvault upload-size [MiB]` | 设置单文件上限并同步应用到 API 和 Nginx |
+| `fluxvault upload-size [MiB]` | 设置单文件上限并应用到 API |
 | `fluxvault logs api [-f]` / `fluxvault logs panel [-f]` | 查看 API 或面板日志，加 `-f` 持续跟踪 |
 | `fluxvault config api` / `fluxvault config providers` | 编辑并应用 API 配置或存储凭据 |
+| `fluxvault admin` / `fluxvault admin --reset-password` | 查看初始管理员用户名或重置密码 |
+| `fluxvault api-keys` | 查看 API Key 的名称、前缀、权限及状态。完整密钥在创建或轮换时显示 |
 | `fluxvault telegram [--ref 名称]` | 配置 Bot Token、Chat ID 和 Bot API 模式，默认引用 `TG_ARCHIVE` |
 | `fluxvault panel [--admin 地址] [--public 地址]` | 设置面板默认的管理 API 和公开 API 地址 |
 | `fluxvault site panel 地址 [--cert 证书 --key 私钥]` | 修改面板站点地址和证书 |

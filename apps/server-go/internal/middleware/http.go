@@ -3,7 +3,10 @@
 package middleware
 
 import (
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -15,7 +18,7 @@ func Headers(allowedOrigin string) gin.HandlerFunc {
 		c.Header("X-Request-ID", uuid.NewString())
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("Cache-Control", "no-store")
-		if origin := c.GetHeader("Origin"); origin != "" && origin == allowedOrigin {
+		if origin := c.GetHeader("Origin"); origin != "" && permitsOrigin(c.Request, origin, allowedOrigin) {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
@@ -28,4 +31,19 @@ func Headers(allowedOrigin string) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+func permitsOrigin(r *http.Request, origin, allowed string) bool {
+	port, sameHost := strings.CutPrefix(allowed, "same-host:")
+	if !sameHost {
+		return origin == allowed
+	}
+	u, err := url.Parse(origin)
+	host, _, splitErr := net.SplitHostPort(r.Host)
+	if splitErr != nil {
+		host = r.Host
+	}
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") &&
+		u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" &&
+		u.Port() == port && strings.EqualFold(u.Hostname(), host)
 }

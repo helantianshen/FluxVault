@@ -4,7 +4,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"time"
 
 	"fluxvault/server-go/internal/config"
@@ -19,6 +22,64 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 )
+
+// ManageAdministrator operates on the bootstrap account in the configured database.
+func ManageAdministrator(c config.Config, password io.Reader, listKeys bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var repo auth.Repository
+	var keys identity.Repository
+	var err error
+	if c.Mode == "sqlite" {
+		var closeDB func() error
+		_, _, keys, repo, closeDB, err = d1.NewSQLiteRepositories(ctx, c.SQLitePath)
+		if err == nil {
+			defer closeDB()
+		}
+	} else if c.Mode == "d1" {
+		_, _, keys, repo, err = d1.NewRepositories(c.D1AccountID, c.D1DatabaseID, c.D1APIToken)
+	} else {
+		return errors.New("管理员管理仅支持持久化模式")
+	}
+	if err != nil {
+		return err
+	}
+	if listKeys {
+		items, err := keys.ListKeys(ctx)
+		if err != nil {
+			return err
+		}
+		for _, key := range items {
+			line, err := json.Marshal(struct {
+				ID, Name, Prefix, Status string
+				Scopes                   []string
+				ExpiresAt                *time.Time
+			}{key.ID, key.Name, key.Prefix, key.Status, key.Scopes, key.ExpiresAt})
+			if err != nil {
+				return err
+			}
+			fmt.Println(string(line))
+		}
+		return nil
+	}
+	if password == nil {
+		a, err := repo.FindAdministrator(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(a.Username)
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(password, 73))
+	if err != nil || len(raw) < 12 || len(raw) > 72 {
+		return errors.New("管理员密码需要 12 到 72 字节")
+	}
+	hash, err := bcrypt.GenerateFromPassword(raw, 12)
+	if err != nil {
+		return err
+	}
+	return repo.UpdateAdministratorPassword(ctx, string(hash))
+}
 
 // Persistent migrates SQLite locally and connects to an already migrated D1 database.
 func Persistent(c config.Config) (routes server.Routes, cleanup func() error, err error) {
