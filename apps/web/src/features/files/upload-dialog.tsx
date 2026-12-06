@@ -20,10 +20,12 @@ interface UploadForm {
 export function UploadDialog({
   open,
   onOpenChange,
+  folderId,
   onUploaded,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  folderId?: string | null;
   onUploaded: (file: VaultFile) => void;
 }) {
   const { client } = useAuth();
@@ -50,22 +52,25 @@ export function UploadDialog({
       if (!selected?.enabled) throw new Error("请选择已启用的存储实例");
       if (values.visibility === "private" && !selected.private_supported)
         throw new Error("该实例不能承载私有文件，请更换实例或选择公开");
-      return client.request<VaultFile>(
-        `/files?${new URLSearchParams({ name: file.name, instance_id: values.instance, visibility: values.visibility })}`,
-        {
-          method: "POST",
-          body: file,
-          headers: {
-            "Content-Type":
-              file.type ||
-              (/\.heic$/i.test(file.name)
-                ? "image/heic"
-                : /\.heif$/i.test(file.name)
-                  ? "image/heif"
-                  : "application/octet-stream"),
-          },
+      const params = new URLSearchParams({
+        name: file.name,
+        instance_id: values.instance,
+        visibility: values.visibility,
+      });
+      if (folderId) params.set("folder_id", folderId);
+      return client.request<VaultFile>(`/files?${params}`, {
+        method: "POST",
+        body: file,
+        headers: {
+          "Content-Type":
+            file.type ||
+            (/\.heic$/i.test(file.name)
+              ? "image/heic"
+              : /\.heif$/i.test(file.name)
+                ? "image/heif"
+                : "application/octet-stream"),
         },
-      );
+      });
     },
     onSuccess: (result) => {
       void cache.invalidateQueries({ queryKey: ["files"] });

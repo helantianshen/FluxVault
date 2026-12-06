@@ -21,8 +21,19 @@ type File struct {
 	State       string
 	Locator     storage.Locator
 	LastError   string
+	FolderID    *string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+// Folder 保存控制台文件目录结构
+type Folder struct {
+	ID        string
+	Name      string
+	ParentID  *string
+	OwnerID   string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Filter 限定文件筛选条件和分页范围，OwnerID 由业务服务收紧
@@ -31,6 +42,7 @@ type Filter struct {
 	State      string
 	Visibility string
 	InstanceID string
+	FolderID   string
 	OwnerID    string
 	pagination.Params
 }

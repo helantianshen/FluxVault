@@ -57,6 +57,7 @@ export async function seedFiles(files: Files, repo: FileRepository) {
     state: "pending",
     locator: null,
     lastError: "storage_failure",
+    folderID: null,
     createdAt: now,
     updatedAt: now,
   });

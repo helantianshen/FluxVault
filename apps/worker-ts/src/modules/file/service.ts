@@ -1,9 +1,15 @@
 import { Fault, notFound } from "../../fault";
-import { canDelete, downloadable, validateName } from "./policy";
-import type { FileFilter, VaultFile } from "./model";
+import {
+  canDelete,
+  canRead,
+  downloadable,
+  validateFolderName,
+  validateName,
+} from "./policy";
+import type { FileFilter, Folder, VaultFile } from "./model";
 import type { Principal } from "../identity/model";
 import { hasScope, owner } from "../identity/policy";
-import { metadataOnlyDelete } from "../storage/policy";
+import { acceptUpload, metadataOnlyDelete } from "../storage/policy";
 import type { Upload } from "./model";
 import type { FileRepository } from "./repo";
 import type { ObjectStore } from "../storage/repo";
@@ -24,6 +30,11 @@ export class Files {
       input.instanceID,
       input.visibility,
     );
+    const folderID =
+      input.folderID && input.folderID !== "root" ? input.folderID : null;
+    if (folderID) {
+      await this.getFolder(p, folderID);
+    }
     const now = new Date().toISOString();
     const file: VaultFile = {
       id: crypto.randomUUID(),
@@ -36,6 +47,7 @@ export class Files {
       state: "pending",
       locator: null,
       lastError: "",
+      folderID,
       createdAt: now,
       updatedAt: now,
     };
@@ -129,5 +141,82 @@ export class Files {
       await this.fileRepo.recordFailure(id, "metadata_failure").catch(() => {});
       throw new Fault("metadata_failure", "清理文件记录失败，可重试删除", id);
     }
+  }
+  async getFolder(p: Principal, id: string) {
+    const folder = await this.fileRepo.findFolder(id);
+    if (!p.admin && folder.ownerID !== owner(p)) throw notFound();
+    return folder;
+  }
+  async listFolders(p: Principal, parentFilter: string) {
+    return this.fileRepo.listFolders(
+      parentFilter,
+      p.admin ? undefined : owner(p),
+    );
+  }
+  async createFolder(p: Principal, name: string, parentID: string | null) {
+    validateFolderName(name);
+    if (parentID) await this.getFolder(p, parentID);
+    const now = new Date().toISOString();
+    const folder: Folder = {
+      id: crypto.randomUUID(),
+      name,
+      parentID,
+      ownerID: owner(p),
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.fileRepo.createFolder(folder);
+    return folder;
+  }
+  async updateFolder(
+    p: Principal,
+    id: string,
+    patch: { name?: string; setParent?: boolean; parentID?: string | null },
+  ) {
+    await this.getFolder(p, id);
+    if (patch.name !== undefined) validateFolderName(patch.name);
+    if (patch.setParent && patch.parentID) {
+      if (patch.parentID === id)
+        throw new Fault(
+          "invalid_request",
+          "不能将文件夹移动到自身或子文件夹下",
+        );
+      await this.getFolder(p, patch.parentID);
+      let cur: string | null = patch.parentID;
+      while (cur) {
+        if (cur === id)
+          throw new Fault(
+            "invalid_request",
+            "不能将文件夹移动到自身或子文件夹下",
+          );
+        const ancestor = await this.fileRepo.findFolder(cur);
+        cur = ancestor.parentID;
+      }
+    }
+    return this.fileRepo.updateFolder(id, patch);
+  }
+  async deleteFolder(p: Principal, id: string) {
+    await this.getFolder(p, id);
+    await this.fileRepo.deleteFolder(id);
+  }
+  async updateFile(
+    p: Principal,
+    id: string,
+    patch: {
+      setFolder?: boolean;
+      folderID?: string | null;
+      visibility?: "private" | "public";
+    },
+  ) {
+    const file = await this.fileRepo.findFile(id);
+    if (!canRead(file, p) && !canDelete(file, p)) throw notFound();
+    if (patch.visibility !== undefined) {
+      const instance = await this.instances.get(file.instanceID);
+      acceptUpload(instance, patch.visibility);
+    }
+    if (patch.setFolder && patch.folderID) {
+      await this.getFolder(p, patch.folderID);
+    }
+    return this.fileRepo.updateFile(id, patch);
   }
 }

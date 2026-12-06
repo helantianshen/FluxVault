@@ -22,7 +22,8 @@ type fileRow struct {
 }
 
 const ownerColumn = "COALESCE('user:' || owner_user_id,owner_key_id,'system')"
-const fileColumns = `id AS ID,name AS Name,content_type AS ContentType,size AS Size,instance_id AS InstanceID,` + ownerColumn + ` AS OwnerID,visibility AS Visibility,state AS State,locator_json AS LocatorJSON,last_error AS LastError,created_at AS CreatedAt,updated_at AS UpdatedAt`
+const fileColumns = `id AS ID,name AS Name,content_type AS ContentType,size AS Size,instance_id AS InstanceID,` + ownerColumn + ` AS OwnerID,visibility AS Visibility,state AS State,locator_json AS LocatorJSON,last_error AS LastError,folder_id AS FolderID,created_at AS CreatedAt,updated_at AS UpdatedAt`
+const folderColumns = `id AS ID,name AS Name,parent_id AS ParentID,COALESCE('user:' || owner_user_id,'system') AS OwnerID,created_at AS CreatedAt,updated_at AS UpdatedAt`
 
 func decodeFile(r fileRow) (file.File, error) {
 	if r.LocatorJSON != nil {
@@ -50,7 +51,7 @@ func (r *fileRepository) CreateFile(ctx context.Context, f file.File) error {
 		owner = nil
 		kind = "system"
 	}
-	data, err := query[fileRow](ctx, r.executor, `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_user_id,owner_kind,visibility,state,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) AND (? IS NULL OR EXISTS(SELECT 1 FROM console_users WHERE id=? AND deleted_at IS NULL)) ON CONFLICT(id) DO NOTHING RETURNING `+fileColumns, f.ID, f.Name, strings.ToLower(f.Name), f.ContentType, f.Size, f.InstanceID, owner, user, kind, f.Visibility, f.State, timestamp(f.CreatedAt), timestamp(f.UpdatedAt), f.InstanceID, f.Visibility, user, user)
+	data, err := query[fileRow](ctx, r.executor, `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_user_id,owner_kind,visibility,state,folder_id,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) AND (? IS NULL OR EXISTS(SELECT 1 FROM console_users WHERE id=? AND deleted_at IS NULL)) ON CONFLICT(id) DO NOTHING RETURNING `+fileColumns, f.ID, f.Name, strings.ToLower(f.Name), f.ContentType, f.Size, f.InstanceID, owner, user, kind, f.Visibility, f.State, f.FolderID, timestamp(f.CreatedAt), timestamp(f.UpdatedAt), f.InstanceID, f.Visibility, user, user)
 	if err != nil {
 		return err
 	}
@@ -88,6 +89,12 @@ func (r *fileRepository) ListFiles(ctx context.Context, f file.Filter) (file.Pag
 			clauses = append(clauses, part.column+"=?")
 			params = append(params, part.value)
 		}
+	}
+	if f.FolderID == "root" {
+		clauses = append(clauses, "folder_id IS NULL")
+	} else if f.FolderID != "" {
+		clauses = append(clauses, "folder_id=?")
+		params = append(params, f.FolderID)
 	}
 	if f.OwnerID != "" {
 		if id, ok := strings.CutPrefix(f.OwnerID, "user:"); ok {
@@ -179,4 +186,139 @@ func (r *fileRepository) RemoveFile(ctx context.Context, id string) error {
 		return err
 	}
 	return file.ErrNotDeleting
+}
+
+// UpdateFile 更新文件所属文件夹或可见性
+func (r *fileRepository) UpdateFile(ctx context.Context, id string, setFolder bool, folderID *string, visibility *string) (file.File, error) {
+	sets := []string{"updated_at=?"}
+	params := []any{now()}
+	if setFolder {
+		sets = append(sets, "folder_id=?")
+		params = append(params, folderID)
+	}
+	if visibility != nil {
+		sets = append(sets, "visibility=?")
+		params = append(params, *visibility)
+	}
+	params = append(params, id)
+	data, err := query[fileRow](ctx, r.executor, "UPDATE files SET "+strings.Join(sets, ",")+" WHERE id=? RETURNING "+fileColumns, params...)
+	if err != nil {
+		return file.File{}, err
+	}
+	if len(data) == 0 {
+		return file.File{}, fault.NotFound()
+	}
+	return decodeFile(data[0])
+}
+
+// ListFolders 按目录与权限范围列出文件夹
+func (r *fileRepository) ListFolders(ctx context.Context, parentFilter, ownerID string) ([]file.Folder, error) {
+	clauses := []string{"1=1"}
+	params := []any{}
+	if parentFilter == "root" {
+		clauses = append(clauses, "parent_id IS NULL")
+	} else if parentFilter != "" {
+		clauses = append(clauses, "parent_id=?")
+		params = append(params, parentFilter)
+	}
+	if ownerID != "" {
+		if id, ok := strings.CutPrefix(ownerID, "user:"); ok {
+			clauses = append(clauses, "owner_user_id=?")
+			params = append(params, id)
+		} else {
+			clauses = append(clauses, "owner_user_id IS NULL")
+		}
+	}
+	items, err := query[file.Folder](ctx, r.executor, "SELECT "+folderColumns+" FROM folders WHERE "+strings.Join(clauses, " AND ")+" ORDER BY lower(name) ASC,id ASC", params...)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []file.Folder{}
+	}
+	return items, nil
+}
+
+// FindFolder 按标识读取文件夹
+func (r *fileRepository) FindFolder(ctx context.Context, id string) (file.Folder, error) {
+	data, err := query[file.Folder](ctx, r.executor, "SELECT "+folderColumns+" FROM folders WHERE id=?", id)
+	if err != nil {
+		return file.Folder{}, err
+	}
+	if len(data) == 0 {
+		return file.Folder{}, fault.NotFound()
+	}
+	return data[0], nil
+}
+
+// CreateFolder 插入文件夹记录，同目录重名时返回冲突错误
+func (r *fileRepository) CreateFolder(ctx context.Context, folder file.Folder) error {
+	var user any
+	if id, ok := strings.CutPrefix(folder.OwnerID, "user:"); ok {
+		user = id
+	}
+	data, err := query[file.Folder](ctx, r.executor, "INSERT INTO folders(id,name,parent_id,owner_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING "+folderColumns, folder.ID, folder.Name, folder.ParentID, user, timestamp(folder.CreatedAt), timestamp(folder.UpdatedAt))
+	if err != nil {
+		return err
+	}
+	if len(data) == 0 {
+		return file.ErrFolderExists
+	}
+	return nil
+}
+
+// UpdateFolder 重命名或移动文件夹
+func (r *fileRepository) UpdateFolder(ctx context.Context, id string, name *string, setParent bool, parentID *string) (file.Folder, error) {
+	sets := []string{"updated_at=?"}
+	params := []any{now()}
+	if name != nil {
+		sets = append(sets, "name=?")
+		params = append(params, *name)
+	}
+	if setParent {
+		sets = append(sets, "parent_id=?")
+		params = append(params, parentID)
+	}
+	params = append(params, id)
+	data, err := query[file.Folder](ctx, r.executor, "UPDATE folders SET "+strings.Join(sets, ",")+" WHERE id=? RETURNING "+folderColumns, params...)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
+			return file.Folder{}, file.ErrFolderExists
+		}
+		return file.Folder{}, err
+	}
+	if len(data) == 0 {
+		return file.Folder{}, fault.NotFound()
+	}
+	return data[0], nil
+}
+
+// DeleteFolder 删除空文件夹
+func (r *fileRepository) DeleteFolder(ctx context.Context, id string) error {
+	results, err := r.execute(ctx,
+		statement{"SELECT count(*) AS Total FROM folders WHERE parent_id=?", []any{id}},
+		statement{"SELECT count(*) AS Total FROM files WHERE folder_id=?", []any{id}},
+	)
+	if err != nil {
+		return err
+	}
+	subCount, err := rows[struct{ Total int }](results[0])
+	if err != nil || len(subCount) != 1 {
+		return failure()
+	}
+	fileCount, err := rows[struct{ Total int }](results[1])
+	if err != nil || len(fileCount) != 1 {
+		return failure()
+	}
+	if subCount[0].Total > 0 || fileCount[0].Total > 0 {
+		return file.ErrFolderNotEmpty
+	}
+	data, err := query[file.Folder](ctx, r.executor, "DELETE FROM folders WHERE id=? RETURNING "+folderColumns, id)
+	if err != nil {
+		return err
+	}
+	if len(data) == 0 {
+		return fault.NotFound()
+	}
+	return nil
 }

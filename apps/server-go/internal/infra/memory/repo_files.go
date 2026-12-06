@@ -54,8 +54,14 @@ func (s *fileRepository) ListFiles(_ context.Context, filter file.Filter) (file.
 		stateMismatch := filter.State != "" && f.State != filter.State
 		visibilityMismatch := filter.Visibility != "" && f.Visibility != filter.Visibility
 		instanceMismatch := filter.InstanceID != "" && f.InstanceID != filter.InstanceID
+		folderMismatch := false
+		if filter.FolderID == "root" {
+			folderMismatch = f.FolderID != nil
+		} else if filter.FolderID != "" {
+			folderMismatch = f.FolderID == nil || *f.FolderID != filter.FolderID
+		}
 		nameMismatch := !strings.Contains(strings.ToLower(f.Name), strings.ToLower(filter.Query))
-		if ownerMismatch || stateMismatch || visibilityMismatch || instanceMismatch || nameMismatch {
+		if ownerMismatch || stateMismatch || visibilityMismatch || instanceMismatch || folderMismatch || nameMismatch {
 			continue
 		}
 		items = append(items, f)
@@ -134,5 +140,129 @@ func (s *fileRepository) RemoveFile(_ context.Context, id string) error {
 		return file.ErrNotDeleting
 	}
 	delete(s.files, id)
+	return nil
+}
+
+// UpdateFile 在写锁内更新文件所属文件夹或可见性
+func (s *fileRepository) UpdateFile(_ context.Context, id string, setFolder bool, folderID *string, visibility *string) (file.File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, ok := s.files[id]
+	if !ok {
+		return f, fault.NotFound()
+	}
+	if setFolder {
+		if folderID != nil {
+			if _, ok := s.folders[*folderID]; !ok {
+				return f, fault.NotFound()
+			}
+		}
+		f.FolderID = folderID
+	}
+	if visibility != nil {
+		f.Visibility = *visibility
+	}
+	f.UpdatedAt = time.Now().UTC()
+	s.files[id] = f
+	return f, nil
+}
+
+// ListFolders 按目录与权限范围列出文件夹
+func (s *fileRepository) ListFolders(_ context.Context, parentFilter, ownerID string) ([]file.Folder, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	items := []file.Folder{}
+	for _, folder := range s.folders {
+		if ownerID != "" && folder.OwnerID != ownerID {
+			continue
+		}
+		if parentFilter == "root" && folder.ParentID != nil {
+			continue
+		} else if parentFilter != "" && parentFilter != "root" && (folder.ParentID == nil || *folder.ParentID != parentFilter) {
+			continue
+		}
+		items = append(items, folder)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+	})
+	return items, nil
+}
+
+// FindFolder 按标识查找文件夹
+func (s *fileRepository) FindFolder(_ context.Context, id string) (file.Folder, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	folder, ok := s.folders[id]
+	if !ok {
+		return folder, fault.NotFound()
+	}
+	return folder, nil
+}
+
+// CreateFolder 检查同级重名并创建文件夹
+func (s *fileRepository) CreateFolder(_ context.Context, folder file.Folder) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.folders {
+		sameParent := (existing.ParentID == nil && folder.ParentID == nil) || (existing.ParentID != nil && folder.ParentID != nil && *existing.ParentID == *folder.ParentID)
+		if sameParent && existing.Name == folder.Name {
+			return file.ErrFolderExists
+		}
+	}
+	s.folders[folder.ID] = folder
+	return nil
+}
+
+// UpdateFolder 重命名或移动文件夹
+func (s *fileRepository) UpdateFolder(_ context.Context, id string, name *string, setParent bool, parentID *string) (file.Folder, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	folder, ok := s.folders[id]
+	if !ok {
+		return folder, fault.NotFound()
+	}
+	nextName := folder.Name
+	if name != nil {
+		nextName = *name
+	}
+	nextParent := folder.ParentID
+	if setParent {
+		nextParent = parentID
+	}
+	for _, existing := range s.folders {
+		if existing.ID == id {
+			continue
+		}
+		sameParent := (existing.ParentID == nil && nextParent == nil) || (existing.ParentID != nil && nextParent != nil && *existing.ParentID == *nextParent)
+		if sameParent && existing.Name == nextName {
+			return folder, file.ErrFolderExists
+		}
+	}
+	folder.Name = nextName
+	folder.ParentID = nextParent
+	folder.UpdatedAt = time.Now().UTC()
+	s.folders[id] = folder
+	return folder, nil
+}
+
+// DeleteFolder 删除空文件夹
+func (s *fileRepository) DeleteFolder(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.folders[id]; !ok {
+		return fault.NotFound()
+	}
+	for _, child := range s.folders {
+		if child.ParentID != nil && *child.ParentID == id {
+			return file.ErrFolderNotEmpty
+		}
+	}
+	for _, f := range s.files {
+		if f.FolderID != nil && *f.FolderID == id {
+			return file.ErrFolderNotEmpty
+		}
+	}
+	delete(s.folders, id)
 	return nil
 }

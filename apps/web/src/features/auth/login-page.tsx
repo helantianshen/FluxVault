@@ -106,27 +106,22 @@ export function LoginPage() {
             </Button>
           </form>
         ) : (
-          <p>先设置 API 地址，再登录管理台。</p>
+          <>
+            <p>先设置 API 地址，再登录管理台。</p>
+            <div className="login-connection">
+              <Button
+                disabled={form.formState.isSubmitting}
+                onClick={() => setConnectionOpen(true)}
+              >
+                设置 API 连接
+              </Button>
+            </div>
+            <ConnectionDialog
+              open={connectionOpen}
+              onOpenChange={setConnectionOpen}
+            />
+          </>
         )}
-        <div className="login-connection">
-          {connection.admin && (
-            <small className="mono break-all">{connection.admin}</small>
-          )}
-          <Button
-            variant={connection.admin ? "ghost" : "default"}
-            disabled={form.formState.isSubmitting}
-            onClick={() => setConnectionOpen(true)}
-          >
-            {connection.admin ? "更改 API 连接" : "设置 API 连接"}
-          </Button>
-        </div>
-        <ConnectionDialog
-          open={connectionOpen}
-          onOpenChange={setConnectionOpen}
-        />
-        <p className="login-note">
-          当前标签页刷新后保持登录。会话过期后需要重新登录。
-        </p>
       </motion.main>
       <motion.footer
         initial={{ opacity: 0 }}

@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import type { ApiClient } from "../../api/client";
 import type { VaultFile } from "../../api/types";
 import { useAuth } from "../auth/auth";
 import { FileIcon } from "./file-presentation";
 
-export function FileThumbnail({ file }: { file: VaultFile }) {
+export function FileThumbnail({
+  file,
+  client,
+}: {
+  file: VaultFile;
+  client?: ApiClient;
+}) {
   if (
     file.state !== "ready" ||
     !(
@@ -13,11 +20,24 @@ export function FileThumbnail({ file }: { file: VaultFile }) {
     )
   )
     return <FileIcon file={file} />;
-  return <Thumbnail key={`${file.id}:${file.updated_at}`} file={file} />;
+  return (
+    <Thumbnail
+      key={`${file.id}:${file.updated_at}`}
+      file={file}
+      client={client}
+    />
+  );
 }
 
-function Thumbnail({ file }: { file: VaultFile }) {
-  const { client } = useAuth();
+function Thumbnail({
+  file,
+  client: overrideClient,
+}: {
+  file: VaultFile;
+  client?: ApiClient;
+}) {
+  const { client: activeClient } = useAuth();
+  const client = overrideClient ?? activeClient;
   const element = useRef<HTMLSpanElement>(null);
   const [url, setURL] = useState("");
   useEffect(() => {

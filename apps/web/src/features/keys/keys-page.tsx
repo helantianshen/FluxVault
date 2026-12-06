@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/button";
 import { Dialog } from "../../components/ui/dialog";
 import { ConfirmDialog } from "../../components/ui/confirm-dialog";
 import { LoadingState, ErrorState, EmptyState } from "../../components/states";
-import { errorMessage, formatTime } from "../../lib/utils";
+import { copyToClipboard, errorMessage, formatTime } from "../../lib/utils";
 import { KeyForm } from "./key-form";
 import { KeyStatusBadge } from "./key-presentation";
 export function KeysPage() {
@@ -174,8 +174,7 @@ export function KeysPage() {
             variant="secondary"
             onClick={() => {
               if (secret)
-                navigator.clipboard
-                  .writeText(secret.secret)
+                void copyToClipboard(secret.secret)
                   .then(() => toast.success("密钥已复制"))
                   .catch(() => toast.error("复制失败，请手动选择密钥"));
             }}

@@ -1,5 +1,5 @@
 import { Fault, notFound } from "../../fault";
-import type { FileFilter, VaultFile } from "../../modules/file/model";
+import type { FileFilter, Folder, VaultFile } from "../../modules/file/model";
 import type { Locator } from "../../modules/storage/model";
 import { acceptUpload } from "../../modules/storage/policy";
 import type { FileRepository } from "../../modules/file/repo";
@@ -26,6 +26,9 @@ export function filesRepository(state: MemoryState): FileRepository {
             (!f.state || file.state === f.state) &&
             (!f.visibility || file.visibility === f.visibility) &&
             (!f.instanceID || file.instanceID === f.instanceID) &&
+            (f.folderID === "root"
+              ? file.folderID === null
+              : !f.folderID || file.folderID === f.folderID) &&
             file.name.toLowerCase().includes(f.q.toLowerCase()),
         )
         .sort(
@@ -74,6 +77,81 @@ export function filesRepository(state: MemoryState): FileRepository {
       if (f.state !== "deleting")
         throw new Fault("conflict", "文件尚未进入删除状态");
       state.files.delete(id);
+    },
+    async updateFile(id: string, patch) {
+      const f = state.files.get(id);
+      if (!f) throw notFound();
+      if (patch.setFolder) {
+        if (patch.folderID && !state.folders.has(patch.folderID))
+          throw notFound();
+        f.folderID = patch.folderID ?? null;
+      }
+      if (patch.visibility !== undefined) {
+        f.visibility = patch.visibility;
+      }
+      f.updatedAt = new Date().toISOString();
+      return structuredClone(f);
+    },
+    async listFolders(parentFilter: string, ownerID?: string) {
+      return [...state.folders.values()]
+        .filter((folder) => {
+          if (ownerID && folder.ownerID !== ownerID) return false;
+          if (parentFilter === "root") return folder.parentID === null;
+          if (parentFilter) return folder.parentID === parentFilter;
+          return true;
+        })
+        .sort(
+          (a, b) =>
+            a.name.toLowerCase().localeCompare(b.name.toLowerCase()) ||
+            a.id.localeCompare(b.id),
+        )
+        .map((item) => structuredClone(item));
+    },
+    async findFolder(id: string) {
+      const folder = state.folders.get(id);
+      if (!folder) throw notFound();
+      return structuredClone(folder);
+    },
+    async createFolder(folder: Folder) {
+      for (const existing of state.folders.values()) {
+        if (
+          existing.parentID === folder.parentID &&
+          existing.name === folder.name
+        ) {
+          throw new Fault("conflict", "同目录下已存在同名文件夹");
+        }
+      }
+      state.folders.set(folder.id, structuredClone(folder));
+    },
+    async updateFolder(id: string, patch) {
+      const folder = state.folders.get(id);
+      if (!folder) throw notFound();
+      const nextName = patch.name ?? folder.name;
+      const nextParent = patch.setParent
+        ? (patch.parentID ?? null)
+        : folder.parentID;
+      for (const existing of state.folders.values()) {
+        if (existing.id === id) continue;
+        if (existing.parentID === nextParent && existing.name === nextName) {
+          throw new Fault("conflict", "同目录下已存在同名文件夹");
+        }
+      }
+      folder.name = nextName;
+      folder.parentID = nextParent;
+      folder.updatedAt = new Date().toISOString();
+      return structuredClone(folder);
+    },
+    async deleteFolder(id: string) {
+      if (!state.folders.has(id)) throw notFound();
+      for (const child of state.folders.values()) {
+        if (child.parentID === id)
+          throw new Fault("conflict", "文件夹非空，无法删除");
+      }
+      for (const file of state.files.values()) {
+        if (file.folderID === id)
+          throw new Fault("conflict", "文件夹非空，无法删除");
+      }
+      state.folders.delete(id);
     },
   };
 }

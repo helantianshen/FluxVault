@@ -44,6 +44,7 @@ type ObjectStore interface {
 // UploadInput 承载一次文件上传的元数据和原始正文流
 type UploadInput struct {
 	Name, InstanceID, Visibility, ContentType string
+	FolderID                                  *string
 	Body                                      io.Reader
 }
 
@@ -65,6 +66,11 @@ func (s *Service) Upload(ctx context.Context, p identity.Principal, cmd UploadIn
 	if err != nil {
 		return File{}, err
 	}
+	if cmd.FolderID != nil {
+		if _, err := s.GetFolder(ctx, p, *cmd.FolderID); err != nil {
+			return File{}, err
+		}
+	}
 	// 先建立 pending 记录，远端失败时仍能返回可排查的文件 ID
 	now := time.Now().UTC()
 	f := File{
@@ -75,6 +81,7 @@ func (s *Service) Upload(ctx context.Context, p identity.Principal, cmd UploadIn
 		Visibility:  cmd.Visibility,
 		State:       "pending",
 		ContentType: cmd.ContentType,
+		FolderID:    cmd.FolderID,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
@@ -182,4 +189,120 @@ func (s *Service) Delete(ctx context.Context, p identity.Principal, id string) e
 		return &fault.Error{Code: "metadata_failure", Message: "清理文件记录失败，可重试删除", FileID: id}
 	}
 	return nil
+}
+
+// GetFolder 校验当前身份是否有权访问指定文件夹
+func (s *Service) GetFolder(ctx context.Context, p identity.Principal, id string) (Folder, error) {
+	folder, err := s.fileRepo.FindFolder(ctx, id)
+	if err != nil {
+		return Folder{}, err
+	}
+	if !p.Admin && folder.OwnerID != p.Owner() {
+		return Folder{}, fault.NotFound()
+	}
+	return folder, nil
+}
+
+// ListFolders 按目录与权限范围列出文件夹
+func (s *Service) ListFolders(ctx context.Context, p identity.Principal, parentFilter string) ([]Folder, error) {
+	owner := ""
+	if !p.Admin {
+		owner = p.Owner()
+	}
+	return s.fileRepo.ListFolders(ctx, parentFilter, owner)
+}
+
+// CreateFolder 校验名称与父目录后创建文件夹
+func (s *Service) CreateFolder(ctx context.Context, p identity.Principal, name string, parentID *string) (Folder, error) {
+	if err := ValidateFolderName(name); err != nil {
+		return Folder{}, err
+	}
+	if parentID != nil {
+		if _, err := s.GetFolder(ctx, p, *parentID); err != nil {
+			return Folder{}, err
+		}
+	}
+	now := time.Now().UTC()
+	folder := Folder{
+		ID:        uuid.NewString(),
+		Name:      name,
+		ParentID:  parentID,
+		OwnerID:   p.Owner(),
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.fileRepo.CreateFolder(ctx, folder); err != nil {
+		return Folder{}, err
+	}
+	return folder, nil
+}
+
+// UpdateFolder 重命名或移动文件夹，并检查循环引用
+func (s *Service) UpdateFolder(ctx context.Context, p identity.Principal, id string, name *string, setParent bool, parentID *string) (Folder, error) {
+	if _, err := s.GetFolder(ctx, p, id); err != nil {
+		return Folder{}, err
+	}
+	if name != nil {
+		if err := ValidateFolderName(*name); err != nil {
+			return Folder{}, err
+		}
+	}
+	if setParent && parentID != nil {
+		if *parentID == id {
+			return Folder{}, ErrFolderCycle
+		}
+		if _, err := s.GetFolder(ctx, p, *parentID); err != nil {
+			return Folder{}, err
+		}
+		// 沿父链向上检查，防止把文件夹移动到自己的子目录内
+		cur := parentID
+		for cur != nil {
+			if *cur == id {
+				return Folder{}, ErrFolderCycle
+			}
+			ancestor, err := s.fileRepo.FindFolder(ctx, *cur)
+			if err != nil {
+				return Folder{}, err
+			}
+			cur = ancestor.ParentID
+		}
+	}
+	return s.fileRepo.UpdateFolder(ctx, id, name, setParent, parentID)
+}
+
+// DeleteFolder 删除空文件夹
+func (s *Service) DeleteFolder(ctx context.Context, p identity.Principal, id string) error {
+	if _, err := s.GetFolder(ctx, p, id); err != nil {
+		return err
+	}
+	return s.fileRepo.DeleteFolder(ctx, id)
+}
+
+// UpdateFile 更新文件所属文件夹或可见性
+func (s *Service) UpdateFile(ctx context.Context, p identity.Principal, id string, setFolder bool, folderID *string, visibility *string) (File, error) {
+	f, err := s.fileRepo.FindFile(ctx, id)
+	if err != nil {
+		return File{}, err
+	}
+	if !f.CanRead(p) && !f.CanDelete(p) {
+		return File{}, fault.NotFound()
+	}
+	if visibility != nil {
+		if *visibility != "private" && *visibility != "public" {
+			return File{}, ErrVisibility
+		}
+		instance, err := s.instances.Get(ctx, f.InstanceID)
+		if err != nil {
+			return File{}, err
+		}
+		if err := instance.Accept(*visibility); err != nil {
+			return File{}, err
+		}
+	}
+	if setFolder && folderID != nil {
+		if _, err := s.GetFolder(ctx, p, *folderID); err != nil {
+			return File{}, err
+		}
+	}
+	return s.fileRepo.UpdateFile(ctx, id, setFolder, folderID, visibility)
 }

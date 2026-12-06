@@ -46,10 +46,51 @@ components:
         last_error:
           type: string
           description: 安全错误代码；空字符串表示没有记录错误。
+        folder_id:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
         created_at: &a1
           type: string
           format: date-time
         updated_at: *a1
+    Folder:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - parent_id
+        - owner_id
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+        parent_id:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        owner_id:
+          type: string
+        created_at: *a1
+        updated_at: *a1
+    FolderList:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Folder"
     Instance:
       type: object
       additionalProperties: false

@@ -1,5 +1,6 @@
 import { useSystem } from "../settings/queries";
 import { useState, useDeferredValue, useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   Upload,
@@ -12,21 +13,32 @@ import {
   ChevronLeft,
   ChevronRight,
   Info,
+  FolderPlus,
+  Folder as FolderIcon,
+  Pencil,
+  Trash2,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "../../components/ui/button";
+import { ConfirmDialog } from "../../components/ui/confirm-dialog";
 import { Dialog } from "../../components/ui/dialog";
 import { Select } from "../../components/ui/select";
 import { LoadingState, ErrorState, EmptyState } from "../../components/states";
 import { useMediaQuery } from "../../lib/use-media-query";
-import { useFiles } from "./queries";
-import { useInstances } from "../instances/queries";
+import { useAuth } from "../auth/auth";
+import {
+  useMultiFiles,
+  type MultiFileItem,
+  type MultiFolderItem,
+} from "./queries";
 import { FileDetails } from "./file-details";
 import { FileBadge } from "./file-presentation";
 import { FileThumbnail } from "./file-thumbnail";
 import { ProviderLabel } from "../instances/instance-presentation";
 import { UploadDialog } from "./upload-dialog";
+import { CreateFolderDialog, EditFolderDialog } from "./folder-dialogs";
 import { errorMessage, formatBytes, formatTime } from "../../lib/utils";
-import type { VaultFile } from "../../api/types";
+import type { Folder } from "../../api/types";
 
 const fileViews = [
   { value: "list", label: "列表" },
@@ -48,16 +60,31 @@ function loadView(): FileView {
 
 export function FilesPage() {
   const system = useSystem();
+  const cache = useQueryClient();
+  const { connectedNodes, activeNode } = useAuth();
+  const [nodeFilter, setNodeFilter] = useState("");
+  const [currentFolder, setCurrentFolder] = useState<{
+    nodeId: string;
+    folderId: string;
+  } | null>(null);
   const [search, setSearch] = useState("");
   const query = useDeferredValue(search);
   const [state, setState] = useState("");
   const [instanceID, setInstanceID] = useState("");
   const [visibility, setVisibility] = useState("");
   const [offset, setOffset] = useState(0);
-  const [selectedID, setSelectedID] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [detailClosed, setDetailClosed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [createFolderOpen, setCreateFolderOpen] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<MultiFolderItem | null>(
+    null,
+  );
+  const [deletingFolder, setDeletingFolder] = useState<MultiFolderItem | null>(
+    null,
+  );
+  const [deletingFolderBusy, setDeletingFolderBusy] = useState(false);
   const [view, setView] = useState(loadView);
   const [noticeHidden, setNoticeHidden] = useState(
     () => sessionStorage.getItem("fluxvault.mock-notice") === "dismissed",
@@ -65,6 +92,7 @@ export function FilesPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   const mobile = useMediaQuery("(max-width: 1050px)");
   const reduced = useReducedMotion();
+
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
       if (
@@ -85,36 +113,107 @@ export function FilesPage() {
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, []);
+
+  const targets = currentFolder
+    ? connectedNodes.filter((item) => item.node.id === currentFolder.nodeId)
+    : nodeFilter && connectedNodes.some((item) => item.node.id === nodeFilter)
+      ? connectedNodes.filter((item) => item.node.id === nodeFilter)
+      : connectedNodes;
+
   const params = new URLSearchParams({ limit: "20", offset: String(offset) });
   if (query) params.set("q", query);
   if (state) params.set("state", state);
   if (instanceID) params.set("instance_id", instanceID);
   if (visibility) params.set("visibility", visibility);
-  const result = useFiles(params);
+  if (!query) {
+    params.set("folder_id", currentFolder ? currentFolder.folderId : "root");
+  }
+
+  const result = useMultiFiles(params, targets);
   const total = result.data?.total;
   useEffect(() => {
     if (!result.isSuccess || result.isFetching || total === undefined) return;
-    // 删除或刷新后仅校正越界页，保留仍然有效的当前页。
     const lastOffset = Math.max(0, Math.ceil(total / 20) - 1) * 20;
     setOffset((current) => Math.min(current, lastOffset));
   }, [total, result.isSuccess, result.isFetching]);
-  const instances = useInstances();
-  const selected =
-    result.data?.items.find((file) => file.id === selectedID) ??
+
+  const selected: MultiFileItem | undefined =
+    result.data?.items.find((item) => item.key === selectedKey) ??
     (!detailClosed ? result.data?.items[0] : undefined);
-  const choose = (file: VaultFile) => {
-    setSelectedID(file.id);
+
+  const choose = (item: MultiFileItem) => {
+    setSelectedKey(item.key);
     setDetailClosed(false);
     if (mobile) setMobileOpen(true);
   };
-  const instance = instances.data?.items.find(
-    (item) => item.id === selected?.instance_id,
-  );
+
   const closeDetail = () => {
     setDetailClosed(true);
-    setSelectedID(null);
+    setSelectedKey(null);
     setMobileOpen(false);
   };
+
+  const allFolders = result.data?.folders ?? [];
+  const visibleFolders = query
+    ? []
+    : allFolders.filter((item) =>
+        currentFolder
+          ? item.node.id === currentFolder.nodeId &&
+            item.folder.parent_id === currentFolder.folderId
+          : item.folder.parent_id === null,
+      );
+
+  const breadcrumbs: Folder[] = [];
+  if (currentFolder) {
+    const nodeFolderMap = new Map(
+      allFolders
+        .filter((item) => item.node.id === currentFolder.nodeId)
+        .map((item) => [item.folder.id, item.folder]),
+    );
+    let cursor: string | null = currentFolder.folderId;
+    while (cursor) {
+      const found = nodeFolderMap.get(cursor);
+      if (!found) break;
+      breadcrumbs.unshift(found);
+      cursor = found.parent_id;
+    }
+  }
+
+  async function confirmDeleteFolder() {
+    if (!deletingFolder) return;
+    setDeletingFolderBusy(true);
+    try {
+      await deletingFolder.client.request(
+        `/folders/${deletingFolder.folder.id}`,
+        { method: "DELETE" },
+      );
+      toast.success(`已删除文件夹：${deletingFolder.folder.name}`);
+      setDeletingFolder(null);
+      void cache.invalidateQueries({ queryKey: ["files"] });
+    } catch (cause) {
+      toast.error(errorMessage(cause));
+    } finally {
+      setDeletingFolderBusy(false);
+    }
+  }
+
+  const refreshFiles = () => {
+    void cache.invalidateQueries({ queryKey: ["files"] });
+  };
+
+  async function toggleVisibility(item: MultiFileItem) {
+    const next = item.file.visibility === "public" ? "private" : "public";
+    try {
+      await item.client.json(`/files/${item.file.id}`, "PATCH", {
+        visibility: next,
+      });
+      toast.success(next === "public" ? "已设为公开" : "已设为私有");
+      refreshFiles();
+    } catch (cause) {
+      toast.error(errorMessage(cause));
+    }
+  }
+
   return (
     <>
       <div className="page-heading">
@@ -122,10 +221,16 @@ export function FilesPage() {
           <h1>文件</h1>
           <p>一个文件入口，连接你的所有存储。</p>
         </div>
-        <Button onClick={() => setUploadOpen(true)}>
-          <Upload />
-          上传文件
-        </Button>
+        <div className="page-heading-actions">
+          <Button variant="secondary" onClick={() => setCreateFolderOpen(true)}>
+            <FolderPlus />
+            新建文件夹
+          </Button>
+          <Button onClick={() => setUploadOpen(true)}>
+            <Upload />
+            上传文件
+          </Button>
+        </div>
       </div>
       {system.data?.mode === "mock" && !noticeHidden && (
         <div className="demo-notice">
@@ -143,6 +248,12 @@ export function FilesPage() {
           >
             <X />
           </button>
+        </div>
+      )}
+      {result.data && result.data.failedNodes.length > 0 && (
+        <div className="demo-notice">
+          <Info />
+          <span>部分节点暂不可达：{result.data.failedNodes.join("、")}</span>
         </div>
       )}
       <div className="file-tabs" role="group" aria-label="文件状态筛选">
@@ -208,6 +319,24 @@ export function FilesPage() {
             <kbd aria-hidden="true">/</kbd>
           )}
         </label>
+        {connectedNodes.length > 1 && !currentFolder && (
+          <Select
+            label="按 API 节点筛选"
+            value={nodeFilter}
+            onValueChange={(value) => {
+              setNodeFilter(value);
+              setInstanceID("");
+              setOffset(0);
+            }}
+            items={[
+              { value: "", label: `全部节点（${connectedNodes.length}）` },
+              ...connectedNodes.map(({ node }) => ({
+                value: node.id,
+                label: node.name,
+              })),
+            ]}
+          />
+        )}
         <Select
           label="按存储实例筛选"
           value={instanceID}
@@ -217,9 +346,12 @@ export function FilesPage() {
           }}
           items={[
             { value: "", label: "全部存储实例" },
-            ...(instances.data?.items.map((i) => ({
-              value: i.id,
-              label: i.name,
+            ...(result.data?.allInstances.map(({ node, instance }) => ({
+              value: instance.id,
+              label:
+                targets.length > 1
+                  ? `${instance.name}（${node.name}）`
+                  : instance.name,
             })) ?? []),
           ]}
         />
@@ -262,6 +394,36 @@ export function FilesPage() {
           }}
         />
       </div>
+      {currentFolder && (
+        <nav className="folder-breadcrumbs" aria-label="文件夹路径">
+          <button
+            type="button"
+            onClick={() => {
+              setCurrentFolder(null);
+              setOffset(0);
+            }}
+          >
+            根目录
+          </button>
+          {breadcrumbs.map((folder) => (
+            <span key={folder.id} className="folder-crumb-sep">
+              <ChevronRight />
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentFolder({
+                    nodeId: currentFolder.nodeId,
+                    folderId: folder.id,
+                  });
+                  setOffset(0);
+                }}
+              >
+                {folder.name}
+              </button>
+            </span>
+          ))}
+        </nav>
+      )}
       {result.isPending ? (
         <LoadingState />
       ) : result.error ? (
@@ -276,61 +438,125 @@ export function FilesPage() {
           className={`file-workspace ${result.isPlaceholderData ? "is-refetching" : ""}`}
         >
           <div className="file-list">
-            {view === "details" ? (
+            {view === "list" || view === "details" ? (
               <div className="table-scroll">
                 <table>
                   <thead>
                     <tr>
-                      <th>文件名称</th>
-                      <th>存储实例</th>
-                      <th>状态</th>
+                      <th>名称</th>
+                      <th>节点</th>
+                      {view === "details" && <th>存储实例</th>}
+                      {view === "details" && <th>状态</th>}
+                      <th>创建日期</th>
                       <th>大小</th>
                       <th className="visibility-column">可见性</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {result.data.items.map((file) => (
+                    {visibleFolders.map((item) => (
+                      <tr key={item.key}>
+                        <td>
+                          <button
+                            className="filename-button"
+                            aria-label={`打开文件夹 ${item.folder.name}`}
+                            onClick={() => {
+                              setCurrentFolder({
+                                nodeId: item.node.id,
+                                folderId: item.folder.id,
+                              });
+                              setOffset(0);
+                            }}
+                          >
+                            <span className="file-thumbnail">
+                              <FolderIcon />
+                            </span>
+                            <span className="filename" title={item.folder.name}>
+                              {item.folder.name}
+                            </span>
+                          </button>
+                        </td>
+                        <td>{item.node.name}</td>
+                        {view === "details" && <td>文件夹</td>}
+                        {view === "details" && (
+                          <td>
+                            <div className="folder-row-actions">
+                              <button
+                                type="button"
+                                className="icon-button"
+                                aria-label={`编辑文件夹 ${item.folder.name}`}
+                                onClick={() => setEditingFolder(item)}
+                              >
+                                <Pencil />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-button"
+                                aria-label={`删除文件夹 ${item.folder.name}`}
+                                onClick={() => setDeletingFolder(item)}
+                              >
+                                <Trash2 />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                        <td className="mono">
+                          {formatTime(item.folder.created_at)}
+                        </td>
+                        <td className="mono">—</td>
+                        <td className="visibility-cell">—</td>
+                      </tr>
+                    ))}
+                    {result.data.items.map((item) => (
                       <tr
-                        key={file.id}
-                        className={selected?.id === file.id ? "selected" : ""}
+                        key={item.key}
+                        className={selected?.key === item.key ? "selected" : ""}
                       >
                         <td>
                           <button
                             className="filename-button"
-                            aria-label={`查看 ${file.name} 详情`}
-                            onClick={() => choose(file)}
+                            aria-label={`查看 ${item.file.name} 详情`}
+                            onClick={() => choose(item)}
                           >
-                            <FileThumbnail file={file} />
-                            <span>
-                              <span className="filename" title={file.name}>
-                                {file.name}
-                              </span>
-                              <span className="file-date">
-                                {formatTime(file.created_at)}
-                              </span>
+                            <FileThumbnail
+                              file={item.file}
+                              client={item.client}
+                            />
+                            <span className="filename" title={item.file.name}>
+                              {item.file.name}
                             </span>
                           </button>
                         </td>
-                        <td>
-                          <ProviderLabel
-                            instance={instances.data?.items.find(
-                              (i) => i.id === file.instance_id,
-                            )}
-                          />
+                        <td>{item.node.name}</td>
+                        {view === "details" && (
+                          <td>
+                            <ProviderLabel instance={item.instance} />
+                          </td>
+                        )}
+                        {view === "details" && (
+                          <td>
+                            <FileBadge file={item.file} />
+                          </td>
+                        )}
+                        <td className="mono">
+                          {formatTime(item.file.created_at)}
                         </td>
-                        <td>
-                          <FileBadge file={file} />
-                        </td>
-                        <td className="mono">{formatBytes(file.size)}</td>
+                        <td className="mono">{formatBytes(item.file.size)}</td>
                         <td className="visibility-cell">
-                          <span className="visibility">
-                            {file.visibility === "private" ? (
+                          <button
+                            type="button"
+                            className="visibility visibility-toggle"
+                            title="点击切换公开/私有"
+                            onClick={() => void toggleVisibility(item)}
+                          >
+                            {item.file.visibility === "private" ? (
                               <Lock />
                             ) : (
                               <Globe />
                             )}
-                            {file.visibility === "private" ? "私有" : "公开"}
-                          </span>
+                            {item.file.visibility === "private"
+                              ? "私有"
+                              : "公开"}
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -338,44 +564,61 @@ export function FilesPage() {
                 </table>
               </div>
             ) : (
-              result.data.items.length > 0 && (
+              (visibleFolders.length > 0 || result.data.items.length > 0) && (
                 <ul className={`file-view file-view-${view}`} aria-label="文件">
-                  {result.data.items.map((file) => (
-                    <li key={file.id}>
+                  {visibleFolders.map((item) => (
+                    <li key={item.key}>
                       <button
                         type="button"
                         className="file-tile"
-                        aria-label={`查看 ${file.name} 详情`}
+                        aria-label={`打开文件夹 ${item.folder.name}`}
+                        onClick={() => {
+                          setCurrentFolder({
+                            nodeId: item.node.id,
+                            folderId: item.folder.id,
+                          });
+                          setOffset(0);
+                        }}
+                      >
+                        <FolderIcon />
+                        <span className="filename" title={item.folder.name}>
+                          {item.folder.name}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                  {result.data.items.map((item) => (
+                    <li key={item.key}>
+                      <button
+                        type="button"
+                        className="file-tile"
+                        aria-label={`查看 ${item.file.name} 详情`}
                         aria-pressed={
-                          selected?.id === file.id &&
+                          selected?.key === item.key &&
                           !detailClosed &&
                           (!mobile || mobileOpen)
                         }
-                        onClick={() => choose(file)}
+                        onClick={() => choose(item)}
                       >
-                        <FileThumbnail file={file} />
-                        <span className="filename" title={file.name}>
-                          {file.name}
+                        <FileThumbnail file={item.file} client={item.client} />
+                        <span className="filename" title={item.file.name}>
+                          {item.file.name}
                         </span>
-                        {view === "list" && (
-                          <span className="tile-size mono">
-                            {formatBytes(file.size)}
-                          </span>
-                        )}
                       </button>
                     </li>
                   ))}
                 </ul>
               )
             )}
-            {result.data.items.length === 0 && (
+            {visibleFolders.length === 0 && result.data.items.length === 0 && (
               <EmptyState
                 title="没有匹配的文件"
                 action={
-                  search || instanceID || visibility || state ? (
+                  search || instanceID || visibility || state || nodeFilter ? (
                     <Button
                       variant="secondary"
                       onClick={() => {
+                        setNodeFilter("");
                         setSearch("");
                         setState("");
                         setInstanceID("");
@@ -388,9 +631,9 @@ export function FilesPage() {
                   ) : undefined
                 }
                 description={
-                  search || instanceID || visibility || state
+                  search || instanceID || visibility || state || nodeFilter
                     ? "尝试其他条件，或清除筛选。"
-                    : "点击上传文件，开始使用统一文件管理。"
+                    : "点击上传文件或新建文件夹，开始管理文件。"
                 }
               />
             )}
@@ -449,14 +692,16 @@ export function FilesPage() {
                   </button>
                 </div>
                 <motion.div
-                  key={selected.id}
+                  key={selected.key}
                   initial={{ opacity: reduced ? 1 : 0 }}
                   animate={{ opacity: 1 }}
                   transition={{ duration: reduced ? 0 : 0.16 }}
                 >
                   <FileDetails
-                    file={selected}
-                    instance={instance}
+                    file={selected.file}
+                    instance={selected.instance}
+                    node={selected.node}
+                    client={selected.client}
                     onDeleted={closeDetail}
                   />
                 </motion.div>
@@ -474,8 +719,10 @@ export function FilesPage() {
           className="drawer-content"
         >
           <FileDetails
-            file={selected}
-            instance={instance}
+            file={selected.file}
+            instance={selected.instance}
+            node={selected.node}
+            client={selected.client}
             onDeleted={closeDetail}
           />
         </Dialog>
@@ -483,16 +730,61 @@ export function FilesPage() {
       <UploadDialog
         open={uploadOpen}
         onOpenChange={setUploadOpen}
-        onUploaded={(file) => {
+        folderId={currentFolder?.folderId ?? null}
+        onUploaded={() => {
           setSearch("");
           setState("");
           setInstanceID("");
           setVisibility("");
           setOffset(0);
-          setSelectedID(file.id);
           setDetailClosed(false);
           if (mobile) setMobileOpen(true);
         }}
+      />
+      <CreateFolderDialog
+        open={createFolderOpen}
+        onOpenChange={setCreateFolderOpen}
+        connectedNodes={
+          currentFolder
+            ? connectedNodes.filter((n) => n.node.id === currentFolder.nodeId)
+            : connectedNodes
+        }
+        defaultNodeId={
+          currentFolder?.nodeId ??
+          nodeFilter ??
+          activeNode?.id ??
+          connectedNodes[0]?.node.id ??
+          ""
+        }
+        parentId={currentFolder?.folderId ?? null}
+        onCreated={refreshFiles}
+      />
+      <EditFolderDialog
+        item={editingFolder}
+        allNodeFolders={
+          editingFolder
+            ? allFolders
+                .filter((item) => item.node.id === editingFolder.node.id)
+                .map((item) => item.folder)
+            : []
+        }
+        open={editingFolder !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditingFolder(null);
+        }}
+        onUpdated={refreshFiles}
+      />
+      <ConfirmDialog
+        open={deletingFolder !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeletingFolder(null);
+        }}
+        title={
+          deletingFolder ? `删除文件夹 ${deletingFolder.folder.name}？` : ""
+        }
+        description="仅空文件夹可删除，此操作无法撤销。"
+        onConfirm={() => void confirmDeleteFolder()}
+        busy={deletingFolderBusy}
       />
     </>
   );

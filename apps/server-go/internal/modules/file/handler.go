@@ -4,6 +4,7 @@ package file
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"mime"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"fluxvault/server-go/internal/fault"
 	"fluxvault/server-go/internal/httpx"
 	"fluxvault/server-go/internal/middleware"
 	"fluxvault/server-go/pkg/pagination"
@@ -47,6 +49,7 @@ type FileDTO struct {
 	Visibility  string    `json:"visibility"`
 	State       string    `json:"state"`
 	LastError   string    `json:"last_error"`
+	FolderID    *string   `json:"folder_id"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
@@ -63,8 +66,30 @@ func fileDTO(f File) FileDTO {
 		Visibility:  f.Visibility,
 		State:       f.State,
 		LastError:   f.LastError,
+		FolderID:    f.FolderID,
 		CreatedAt:   f.CreatedAt,
 		UpdatedAt:   f.UpdatedAt,
+	}
+}
+
+// FolderDTO 是文件夹输出视图
+type FolderDTO struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	ParentID  *string   `json:"parent_id"`
+	OwnerID   string    `json:"owner_id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func folderDTO(f Folder) FolderDTO {
+	return FolderDTO{
+		ID:        f.ID,
+		Name:      f.Name,
+		ParentID:  f.ParentID,
+		OwnerID:   f.OwnerID,
+		CreatedAt: f.CreatedAt,
+		UpdatedAt: f.UpdatedAt,
 	}
 }
 
@@ -97,8 +122,8 @@ func (h *Handler) List(c *gin.Context) {
 
 // filter 读取文件筛选条件并校验十进制分页范围，返回协议层错误而非截断输入
 func filter(c *gin.Context) (Filter, bool) {
-	f := Filter{Query: c.Query("q"), State: c.Query("state"), Visibility: c.Query("visibility"), InstanceID: c.Query("instance_id"), Params: pagination.Default()}
-	if !httpx.ValidQuery(c, "q", "state", "visibility", "instance_id", "limit", "offset") {
+	f := Filter{Query: c.Query("q"), State: c.Query("state"), Visibility: c.Query("visibility"), InstanceID: c.Query("instance_id"), FolderID: c.Query("folder_id"), Params: pagination.Default()}
+	if !httpx.ValidQuery(c, "q", "state", "visibility", "instance_id", "folder_id", "limit", "offset") {
 		return f, false
 	}
 	if len(f.Query) > 50 || !slices.Contains([]string{"", "pending", "ready", "deleting"}, f.State) || !slices.Contains([]string{"", "private", "public"}, f.Visibility) {
@@ -138,7 +163,7 @@ func (h *Handler) Get(c *gin.Context) {
 // POST /admin/v1/files
 // POST /api/v1/files
 func (h *Handler) Upload(c *gin.Context) {
-	if !httpx.ValidQuery(c, "name", "instance_id", "visibility") {
+	if !httpx.ValidQuery(c, "name", "instance_id", "visibility", "folder_id") {
 		return
 	}
 	contentType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
@@ -146,11 +171,16 @@ func (h *Handler) Upload(c *gin.Context) {
 		httpx.Error(c, ErrContentType)
 		return
 	}
+	var folderID *string
+	if v := strings.TrimSpace(c.Query("folder_id")); v != "" && v != "root" {
+		folderID = &v
+	}
 	f, err := h.service.Upload(c.Request.Context(), middleware.Principal(c), UploadInput{
 		Name:        c.Query("name"),
 		InstanceID:  c.Query("instance_id"),
 		Visibility:  c.Query("visibility"),
 		ContentType: contentType,
+		FolderID:    folderID,
 		Body:        c.Request.Body,
 	})
 	if err != nil {
@@ -284,6 +314,126 @@ func (h *Handler) cacheKey(c *gin.Context, f File) string {
 // DELETE /api/v1/files/:id
 func (h *Handler) Delete(c *gin.Context) {
 	if err := h.service.Delete(c.Request.Context(), middleware.Principal(c), c.Param("id")); err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.Status(204)
+}
+
+// UpdateFile 更新文件所属文件夹或可见性
+// PATCH /admin/v1/files/:id
+func (h *Handler) UpdateFile(c *gin.Context) {
+	var raw map[string]json.RawMessage
+	if !httpx.Decode(c, &raw) {
+		return
+	}
+	var folderID *string
+	setFolder := false
+	if v, ok := raw["folder_id"]; ok {
+		setFolder = true
+		if string(bytes.TrimSpace(v)) != "null" {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				httpx.Error(c, fault.New("invalid_request", "请求 JSON 格式或字段无效"))
+				return
+			}
+			folderID = &s
+		}
+	}
+	var visibility *string
+	if v, ok := raw["visibility"]; ok {
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			httpx.Error(c, fault.New("invalid_request", "请求 JSON 格式或字段无效"))
+			return
+		}
+		visibility = &s
+	}
+	f, err := h.service.UpdateFile(c.Request.Context(), middleware.Principal(c), c.Param("id"), setFolder, folderID, visibility)
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.JSON(200, fileDTO(f))
+}
+
+// ListFolders 列出当前身份可见的文件夹
+// GET /admin/v1/folders
+func (h *Handler) ListFolders(c *gin.Context) {
+	if !httpx.ValidQuery(c, "parent_id") {
+		return
+	}
+	items, err := h.service.ListFolders(c.Request.Context(), middleware.Principal(c), c.Query("parent_id"))
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	out := make([]FolderDTO, 0, len(items))
+	for _, item := range items {
+		out = append(out, folderDTO(item))
+	}
+	c.JSON(200, gin.H{"items": out})
+}
+
+// CreateFolder 创建文件夹
+// POST /admin/v1/folders
+func (h *Handler) CreateFolder(c *gin.Context) {
+	var body struct {
+		Name     string  `json:"name"`
+		ParentID *string `json:"parent_id"`
+	}
+	if !httpx.Decode(c, &body) {
+		return
+	}
+	folder, err := h.service.CreateFolder(c.Request.Context(), middleware.Principal(c), body.Name, body.ParentID)
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.JSON(201, folderDTO(folder))
+}
+
+// UpdateFolder 重命名或移动文件夹
+// PATCH /admin/v1/folders/:id
+func (h *Handler) UpdateFolder(c *gin.Context) {
+	var raw map[string]json.RawMessage
+	if !httpx.Decode(c, &raw) {
+		return
+	}
+	var name *string
+	if v, ok := raw["name"]; ok {
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			httpx.Error(c, fault.New("invalid_request", "请求 JSON 格式或字段无效"))
+			return
+		}
+		name = &s
+	}
+	var parentID *string
+	setParent := false
+	if v, ok := raw["parent_id"]; ok {
+		setParent = true
+		if string(bytes.TrimSpace(v)) != "null" {
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				httpx.Error(c, fault.New("invalid_request", "请求 JSON 格式或字段无效"))
+				return
+			}
+			parentID = &s
+		}
+	}
+	folder, err := h.service.UpdateFolder(c.Request.Context(), middleware.Principal(c), c.Param("id"), name, setParent, parentID)
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.JSON(200, folderDTO(folder))
+}
+
+// DeleteFolder 删除空文件夹
+// DELETE /admin/v1/folders/:id
+func (h *Handler) DeleteFolder(c *gin.Context) {
+	if err := h.service.DeleteFolder(c.Request.Context(), middleware.Principal(c), c.Param("id")); err != nil {
 		httpx.Error(c, err)
 		return
 	}

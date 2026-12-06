@@ -13,6 +13,17 @@ export function validateName(name: string) {
       "文件名必须为 1 至 255 字节且不能包含路径或控制字符",
     );
 }
+export function validateFolderName(name: string) {
+  if (
+    !name.trim() ||
+    new TextEncoder().encode(name).length > 120 ||
+    /[/\\\p{Cc}]/u.test(name)
+  )
+    throw new Fault(
+      "invalid_request",
+      "文件夹名称必须为 1 至 120 字节且不能包含路径或控制字符",
+    );
+}
 export const canRead = (f: VaultFile, p: Principal) =>
   p.admin ||
   (!p.userID && f.visibility === "public") ||

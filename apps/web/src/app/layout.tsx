@@ -15,6 +15,7 @@ import {
   FlaskConical,
   X,
   UsersRound,
+  Server,
 } from "lucide-react";
 import { useAuth } from "../features/auth/auth";
 import { useConsoleUser } from "../features/auth/use-console-user";
@@ -38,6 +39,11 @@ const SettingsPage = lazy(() =>
     default: module.SettingsPage,
   })),
 );
+const NodesPage = lazy(() =>
+  import("../features/settings/nodes-page").then((module) => ({
+    default: module.NodesPage,
+  })),
+);
 import { useMediaQuery } from "../lib/use-media-query";
 import { LoadingState } from "../components/states";
 const UsersPage = lazy(() =>
@@ -50,6 +56,7 @@ const navigation = [
   { path: "/instances", title: "存储实例", icon: Database },
   { path: "/keys", title: "API Key", icon: KeyRound },
   { path: "/users", title: "用户管理", icon: UsersRound },
+  { path: "/nodes", title: "API 节点", icon: Server },
   { path: "/settings", title: "系统设置", icon: Settings2 },
 ];
 export function Layout() {
@@ -90,7 +97,7 @@ export function Layout() {
       );
     };
   }, [menu, narrow]);
-  const { logout } = useAuth();
+  const { logout, connectedNodes } = useAuth();
   const location = useLocation();
   const reduced = useReducedMotion();
   const title =
@@ -129,7 +136,12 @@ export function Layout() {
           <div className="workspace-label">
             <span className="workspace-avatar">F</span>
             <span>
-              默认工作空间<small>管理员控制台</small>
+              默认工作空间
+              <small>
+                {connectedNodes.length > 1
+                  ? `已连接 ${connectedNodes.length} 个节点`
+                  : "管理员控制台"}
+              </small>
             </span>
           </div>
           <nav>
@@ -263,6 +275,7 @@ export function Layout() {
                       )
                     }
                   />
+                  <Route path="/nodes" element={<NodesPage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="*" element={<Navigate to="/files" replace />} />
                 </Routes>

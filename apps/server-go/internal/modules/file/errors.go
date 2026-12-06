@@ -41,4 +41,12 @@ var (
 	ErrContentType = fault.New("invalid_request", "必须提供有效 Content-Type")
 	// ErrDownloadMode 表示下载模式无效
 	ErrDownloadMode = fault.New("invalid_request", "下载模式无效")
+	// ErrFolderName 表示文件夹名称必须为 1 至 120 字节且不能包含路径或控制字符
+	ErrFolderName = fault.New("invalid_request", "文件夹名称必须为 1 至 120 字节且不能包含路径或控制字符")
+	// ErrFolderExists 表示同目录下已存在同名文件夹
+	ErrFolderExists = fault.New("conflict", "同目录下已存在同名文件夹")
+	// ErrFolderNotEmpty 表示文件夹非空，请先移出或删除其中的文件与子文件夹
+	ErrFolderNotEmpty = fault.New("conflict", "文件夹非空，无法删除")
+	// ErrFolderCycle 表示不能将文件夹移动到自身或其子文件夹下
+	ErrFolderCycle = fault.New("invalid_request", "不能将文件夹移动到自身或子文件夹下")
 )

@@ -13,44 +13,35 @@ import {
 import { toast } from "sonner";
 import { ApiClient } from "../../api/client";
 import {
-  loadConnection,
-  saveConnection,
+  clearSessionForOrigin,
+  loadNodesState,
+  restoreSessionForOrigin,
+  saveNodesState,
+  saveSessionForOrigin,
   type ApiConnection,
+  type ApiNode,
+  type NodesState,
 } from "../../api/connection";
-import { Context } from "./auth";
-
-interface Session {
-  token: string;
-  expiresAt: number;
-}
-
-/** 仅恢复当前标签页内未过期的会话，真实权限仍由服务端验证 */
-function restoreSession(sessionKey: string): Session | null {
-  try {
-    const value = JSON.parse(sessionStorage.getItem(sessionKey) ?? "null");
-    if (
-      typeof value?.token === "string" &&
-      value.token &&
-      typeof value.expiresAt === "number" &&
-      Number.isFinite(value.expiresAt) &&
-      value.expiresAt > Date.now()
-    )
-      return value;
-    sessionStorage.removeItem(sessionKey);
-  } catch {
-    /* 浏览器禁止存储时仍允许内存会话 */
-  }
-  return null;
-}
+import { Context, type ConnectedNode } from "./auth";
 
 /** 在标签页会话中保留登录，退出、过期或 401 时清理凭据和查询 */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [connection, setConnection] = useState(loadConnection);
+  const [nodesState, setNodesState] = useState<NodesState>(loadNodesState);
+  const activeNode =
+    nodesState.nodes.find((item) => item.id === nodesState.activeId) ??
+    nodesState.nodes[0] ??
+    null;
+  const connection: ApiConnection = activeNode
+    ? { admin: activeNode.admin, public: activeNode.public }
+    : { admin: "", public: "" };
+
   return (
     <ConnectionSession
-      key={JSON.stringify(connection)}
+      key={activeNode ? `${activeNode.id}:${activeNode.admin}` : "empty"}
+      nodesState={nodesState}
+      setNodesState={setNodesState}
+      activeNode={activeNode}
       connection={connection}
-      setConnection={setConnection}
     >
       {children}
     </ConnectionSession>
@@ -59,8 +50,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 type SessionProps = {
   children: ReactNode;
+  nodesState: NodesState;
+  setNodesState: React.Dispatch<React.SetStateAction<NodesState>>;
+  activeNode: ApiNode | null;
   connection: ApiConnection;
-  setConnection: (connection: ApiConnection) => void;
 };
 
 function ConnectionSession(props: SessionProps) {
@@ -80,38 +73,47 @@ function ConnectionSession(props: SessionProps) {
   );
 }
 
+function createNodeId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+    return crypto.randomUUID();
+  return `node-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
 function SessionProvider({
   children,
+  nodesState,
+  setNodesState,
+  activeNode,
   connection,
-  setConnection,
 }: SessionProps) {
-  const sessionKey = `fluxvault.session:${connection.admin}`;
-  const [session, setSession] = useState(() => restoreSession(sessionKey));
+  const [session, setSession] = useState(() =>
+    restoreSessionForOrigin(connection.admin),
+  );
   const cache = useQueryClient();
+
+  const persist = useCallback(
+    (next: NodesState) => {
+      if (!saveNodesState(next))
+        toast.info("浏览器无法保存节点配置，本次打开面板期间仍可使用");
+      setNodesState(next);
+    },
+    [setNodesState],
+  );
+
   const logout = useCallback(() => {
-    try {
-      sessionStorage.removeItem(sessionKey);
-    } catch {
-      /* 禁用存储时只清理内存 */
-    }
+    clearSessionForOrigin(connection.admin);
     setSession(null);
     cache.clear();
-  }, [cache, sessionKey]);
+  }, [cache, connection.admin]);
+
   const login = useCallback(
     (token: string, expiresAt: string) => {
-      const expiry = Date.parse(expiresAt);
-      if (!Number.isFinite(expiry) || expiry <= Date.now())
-        throw new Error("登录会话已过期，请重新登录");
-      const value = { token, expiresAt: expiry };
-      try {
-        sessionStorage.setItem(sessionKey, JSON.stringify(value));
-      } catch {
-        /* 禁用存储时保留内存登录 */
-      }
+      const value = saveSessionForOrigin(connection.admin, token, expiresAt);
       setSession(value);
     },
-    [sessionKey],
+    [connection.admin],
   );
+
   useEffect(() => {
     if (!session) return;
     const timeout = setTimeout(
@@ -120,22 +122,154 @@ function SessionProvider({
     );
     return () => clearTimeout(timeout);
   }, [session, logout]);
+
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const refreshConnections = useCallback(
+    () => setSessionRevision((n) => n + 1),
+    [],
+  );
   const token = session?.token ?? null;
   const client = useMemo(
     () => new ApiClient(token, logout, connection.admin),
     [token, logout, connection.admin],
   );
-  function changeConnection(next: ApiConnection) {
-    if (!saveConnection(next))
-      toast.info("浏览器无法保存地址，本次打开面板期间仍可使用");
-    if (next.admin === connection.admin && next.public === connection.public)
-      return;
-    logout();
-    setConnection(next);
-  }
+  const connectedNodes = useMemo<ConnectedNode[]>(() => {
+    void sessionRevision;
+    const list: ConnectedNode[] = [];
+    for (const node of nodesState.nodes) {
+      if (node.id === activeNode?.id) {
+        if (token) list.push({ node, client });
+        continue;
+      }
+      const nodeSession = restoreSessionForOrigin(node.admin);
+      if (nodeSession) {
+        list.push({
+          node,
+          client: new ApiClient(
+            nodeSession.token,
+            () => {
+              clearSessionForOrigin(node.admin);
+              setSessionRevision((n) => n + 1);
+            },
+            node.admin,
+          ),
+        });
+      }
+    }
+    return list;
+  }, [nodesState.nodes, activeNode?.id, token, client, sessionRevision]);
+
+  const selectNode = useCallback(
+    (id: string) => {
+      if (id === nodesState.activeId) return;
+      if (!nodesState.nodes.some((item) => item.id === id)) return;
+      cache.clear();
+      persist({ ...nodesState, activeId: id });
+    },
+    [cache, nodesState, persist],
+  );
+
+  const addNode = useCallback(
+    (input: { name: string; admin: string; public: string }) => {
+      const node: ApiNode = {
+        id: createNodeId(),
+        name: input.name.trim() || "API 节点",
+        admin: input.admin,
+        public: input.public,
+      };
+      const nextNodes = [...nodesState.nodes, node];
+      const nextActive = nodesState.activeId || node.id;
+      persist({ nodes: nextNodes, activeId: nextActive });
+      return node;
+    },
+    [nodesState, persist],
+  );
+
+  const updateNode = useCallback(
+    (id: string, input: { name: string; admin: string; public: string }) => {
+      const target = nodesState.nodes.find((item) => item.id === id);
+      if (!target) return;
+      const addressChanged = target.admin !== input.admin;
+      if (addressChanged) {
+        clearSessionForOrigin(target.admin);
+        if (id === nodesState.activeId) {
+          setSession(null);
+          cache.clear();
+        }
+      }
+      const nextNodes = nodesState.nodes.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              name: input.name.trim() || item.name,
+              admin: input.admin,
+              public: input.public,
+            }
+          : item,
+      );
+      persist({ nodes: nextNodes, activeId: nodesState.activeId });
+    },
+    [cache, nodesState, persist],
+  );
+
+  const removeNode = useCallback(
+    (id: string) => {
+      if (nodesState.nodes.length <= 1) return;
+      const target = nodesState.nodes.find((item) => item.id === id);
+      if (!target) return;
+      clearSessionForOrigin(target.admin);
+      const nextNodes = nodesState.nodes.filter((item) => item.id !== id);
+      const nextActive =
+        nodesState.activeId === id ? nextNodes[0].id : nodesState.activeId;
+      if (nodesState.activeId === id) {
+        cache.clear();
+      }
+      persist({ nodes: nextNodes, activeId: nextActive });
+    },
+    [cache, nodesState, persist],
+  );
+
+  const changeConnection = useCallback(
+    (next: ApiConnection) => {
+      if (!activeNode) {
+        const node: ApiNode = {
+          id: "default",
+          name: "默认节点",
+          admin: next.admin,
+          public: next.public,
+        };
+        persist({ nodes: [node], activeId: node.id });
+        return;
+      }
+      if (next.admin === activeNode.admin && next.public === activeNode.public)
+        return;
+      updateNode(activeNode.id, {
+        name: activeNode.name,
+        admin: next.admin,
+        public: next.public,
+      });
+    },
+    [activeNode, persist, updateNode],
+  );
+
   return (
     <Context
-      value={{ token, client, login, logout, connection, changeConnection }}
+      value={{
+        nodes: nodesState.nodes,
+        activeNode,
+        connectedNodes,
+        refreshConnections,
+        connection,
+        changeConnection,
+        selectNode,
+        addNode,
+        updateNode,
+        removeNode,
+        token,
+        client,
+        login,
+        logout,
+      }}
     >
       {children}
     </Context>

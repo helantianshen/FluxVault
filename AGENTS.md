@@ -22,6 +22,7 @@
 - 保留 `pending → ready` 与 `deleting` 失败恢复、API Key scope/所有权/撤销终态、管理员 JWT、Secret 引用和 SDK 错误脱敏。
 - 默认始终是 mock；存在 Secret 不代表启用真实 Provider。不得将真实对象存储接到易失的演示元数据。D1 代码已实现；远程迁移、真实服务联调和部署仍是独立授权范围。
 - 不因目录整理升级依赖、重置本地配置、删除用户产物或进行 Git 写操作。无 Git 时，大范围迁移前保存项目外源码备份。
+- 本地会话交接与完整对话记录（`.agent/tasks/2026-12-06-session-handoff.md`、`.agent/tasks/2026-12-06-codex-transcript.md` 等）仅用于本地跨模型接续开发，**严禁提交或推送到 Git 仓库**（已加入 `.git/info/exclude`）。
 
 ## 验证
 

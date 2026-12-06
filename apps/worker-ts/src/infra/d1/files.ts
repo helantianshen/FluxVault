@@ -1,11 +1,12 @@
 import { Fault, notFound } from "../../fault";
-import type { VaultFile } from "../../modules/file/model";
+import type { Folder, VaultFile } from "../../modules/file/model";
 import type { FileRepository } from "../../modules/file/repo";
 import { acceptUpload } from "../../modules/storage/policy";
 import { instancesRepository } from "./instances";
 import { Database, databaseFailure } from "./client";
 type Row = Omit<VaultFile, "locator"> & { locatorJSON: string | null };
-const columns = `id,name,content_type AS contentType,size,instance_id AS instanceID,COALESCE('user:' || owner_user_id,owner_key_id,'system') AS ownerID,visibility,state,locator_json AS locatorJSON,last_error AS lastError,created_at AS createdAt,updated_at AS updatedAt`;
+const columns = `id,name,content_type AS contentType,size,instance_id AS instanceID,COALESCE('user:' || owner_user_id,owner_key_id,'system') AS ownerID,visibility,state,locator_json AS locatorJSON,last_error AS lastError,folder_id AS folderID,created_at AS createdAt,updated_at AS updatedAt`;
+const folderColumns = `id,name,parent_id AS parentID,COALESCE('user:' || owner_user_id,'system') AS ownerID,created_at AS createdAt,updated_at AS updatedAt`;
 function decode(r: Row): VaultFile {
   try {
     const { locatorJSON, ...file } = r;
@@ -43,7 +44,7 @@ export function filesRepository(db: Database): FileRepository {
       const user = f.ownerID.startsWith("user:") ? f.ownerID.slice(5) : null;
       const key = user || f.ownerID === "system" ? null : f.ownerID;
       const rows = await db.query<Row>(
-        `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_user_id,owner_kind,visibility,state,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) AND (? IS NULL OR EXISTS(SELECT 1 FROM console_users WHERE id=? AND deleted_at IS NULL)) ON CONFLICT(id) DO NOTHING RETURNING ${columns}`,
+        `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_user_id,owner_kind,visibility,state,folder_id,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) AND (? IS NULL OR EXISTS(SELECT 1 FROM console_users WHERE id=? AND deleted_at IS NULL)) ON CONFLICT(id) DO NOTHING RETURNING ${columns}`,
         f.id,
         f.name,
         f.name.toLowerCase(),
@@ -55,6 +56,7 @@ export function filesRepository(db: Database): FileRepository {
         key ? "api_key" : "system",
         f.visibility,
         f.state,
+        f.folderID,
         f.createdAt,
         f.updatedAt,
         f.instanceID,
@@ -90,6 +92,12 @@ export function filesRepository(db: Database): FileRepository {
           clauses.push(`${column}=?`);
           params.push(value);
         }
+      }
+      if (f.folderID === "root") {
+        clauses.push("folder_id IS NULL");
+      } else if (f.folderID) {
+        clauses.push("folder_id=?");
+        params.push(f.folderID);
       }
       const where = ` FROM files WHERE ${clauses.join(" AND ")}`;
       const results = await db.batch([
@@ -147,6 +155,122 @@ export function filesRepository(db: Database): FileRepository {
         throw error;
       }
       throw new Fault("conflict", "文件尚未进入删除状态");
+    },
+    async updateFile(id, patch) {
+      const sets = ["updated_at=?"];
+      const params: (string | number | null)[] = [new Date().toISOString()];
+      if (patch.setFolder) {
+        sets.push("folder_id=?");
+        params.push(patch.folderID ?? null);
+      }
+      if (patch.visibility !== undefined) {
+        sets.push("visibility=?");
+        params.push(patch.visibility);
+      }
+      params.push(id);
+      const rows = await db.query<Row>(
+        `UPDATE files SET ${sets.join(",")} WHERE id=? RETURNING ${columns}`,
+        ...params,
+      );
+      if (!rows[0]) throw notFound();
+      return decode(rows[0]);
+    },
+    async listFolders(parentFilter, ownerID) {
+      const clauses = ["1=1"];
+      const params: (string | number | null)[] = [];
+      if (parentFilter === "root") {
+        clauses.push("parent_id IS NULL");
+      } else if (parentFilter) {
+        clauses.push("parent_id=?");
+        params.push(parentFilter);
+      }
+      if (ownerID) {
+        if (ownerID.startsWith("user:")) {
+          clauses.push("owner_user_id=?");
+          params.push(ownerID.slice(5));
+        } else {
+          clauses.push("owner_user_id IS NULL");
+        }
+      }
+      return db.query<Folder>(
+        `SELECT ${folderColumns} FROM folders WHERE ${clauses.join(" AND ")} ORDER BY lower(name) ASC,id ASC`,
+        ...params,
+      );
+    },
+    async findFolder(id) {
+      const rows = await db.query<Folder>(
+        `SELECT ${folderColumns} FROM folders WHERE id=?`,
+        id,
+      );
+      if (!rows[0]) throw notFound();
+      return rows[0];
+    },
+    async createFolder(folder) {
+      const user = folder.ownerID.startsWith("user:")
+        ? folder.ownerID.slice(5)
+        : null;
+      const rows = await db.query<Folder>(
+        `INSERT INTO folders(id,name,parent_id,owner_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING ${folderColumns}`,
+        folder.id,
+        folder.name,
+        folder.parentID,
+        user,
+        folder.createdAt,
+        folder.updatedAt,
+      );
+      if (!rows.length) throw new Fault("conflict", "同目录下已存在同名文件夹");
+    },
+    async updateFolder(id, patch) {
+      const sets = ["updated_at=?"];
+      const params: (string | number | null)[] = [new Date().toISOString()];
+      if (patch.name !== undefined) {
+        sets.push("name=?");
+        params.push(patch.name);
+      }
+      if (patch.setParent) {
+        sets.push("parent_id=?");
+        params.push(patch.parentID ?? null);
+      }
+      params.push(id);
+      try {
+        const rows = await db.query<Folder>(
+          `UPDATE folders SET ${sets.join(",")} WHERE id=? RETURNING ${folderColumns}`,
+          ...params,
+        );
+        if (!rows[0]) throw notFound();
+        return rows[0];
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          /UNIQUE|constraint/i.test(error.message)
+        ) {
+          throw new Fault("conflict", "同目录下已存在同名文件夹");
+        }
+        throw error;
+      }
+    },
+    async deleteFolder(id) {
+      const results = await db.batch([
+        {
+          sql: "SELECT count(*) AS total FROM folders WHERE parent_id=?",
+          params: [id],
+        },
+        {
+          sql: "SELECT count(*) AS total FROM files WHERE folder_id=?",
+          params: [id],
+        },
+      ]);
+      const sub = results[0]?.results as { total: number }[];
+      const files = results[1]?.results as { total: number }[];
+      if (!sub[0] || !files[0]) throw databaseFailure();
+      if (sub[0].total > 0 || files[0].total > 0) {
+        throw new Fault("conflict", "文件夹非空，无法删除");
+      }
+      const rows = await db.query<Folder>(
+        `DELETE FROM folders WHERE id=? RETURNING ${folderColumns}`,
+        id,
+      );
+      if (!rows[0]) throw notFound();
     },
   };
 }

@@ -143,6 +143,12 @@ paths:
           description: instance_id
           schema:
             type: string
+        - name: folder_id
+          in: query
+          required: false
+          description: 所在文件夹 ID，传入 root 筛选根目录文件。
+          schema:
+            type: string
         - name: limit
           in: query
           required: false
@@ -199,6 +205,12 @@ paths:
             type: string
             enum: *a1
             default: private
+        - name: folder_id
+          in: query
+          required: false
+          description: 目标文件夹 ID，留空则放入根目录。
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -241,6 +253,128 @@ paths:
       description: Public 需要 delete scope 且拥有该文件。pending 不允许删除，须人工排查。先进入
         deleting，Telegram 只移除元数据，其他实例先删除远端再清理元数据。失败保留 deleting 与定位信息，可重复 DELETE
         重试。
+    patch:
+      operationId: adminUpdateFile
+      summary: 更新文件所在文件夹或可见性
+      parameters:
+        - *a2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                folder_id:
+                  anyOf:
+                    - type: string
+                      format: uuid
+                    - type: "null"
+                visibility:
+                  type: string
+                  enum: *a1
+      responses:
+        "200":
+          description: 已移动
+          content:
+            application/json:
+              schema:
+                $ref: ./common.schemas.yaml#/components/schemas/File
+        default:
+          $ref: "#/components/responses/Error"
+  /admin/v1/folders:
+    get:
+      operationId: adminListFolders
+      summary: 列出文件夹
+      parameters:
+        - name: parent_id
+          in: query
+          required: false
+          description: 父文件夹 ID；传入 root 仅列出根目录，省略时列出全部文件夹。
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: ./common.schemas.yaml#/components/schemas/FolderList
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: adminCreateFolder
+      summary: 创建文件夹
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                parent_id:
+                  anyOf:
+                    - type: string
+                      format: uuid
+                    - type: "null"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: ./common.schemas.yaml#/components/schemas/Folder
+        default:
+          $ref: "#/components/responses/Error"
+  /admin/v1/folders/{id}:
+    patch:
+      operationId: adminUpdateFolder
+      summary: 重命名或移动文件夹
+      parameters:
+        - *a2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                parent_id:
+                  anyOf:
+                    - type: string
+                      format: uuid
+                    - type: "null"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: ./common.schemas.yaml#/components/schemas/Folder
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: adminDeleteFolder
+      summary: 删除空文件夹
+      parameters:
+        - *a2
+      responses:
+        "204":
+          description: 已删除
+        default:
+          $ref: "#/components/responses/Error"
   /admin/v1/files/{id}/content:
     get:
       operationId: adminDownloadFile

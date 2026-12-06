@@ -4,6 +4,7 @@ export const uploadQuery = z.strictObject({
   name: z.string(),
   instance_id: z.string(),
   visibility: z.enum(["private", "public"]).default("private"),
+  folder_id: z.string().optional(),
 });
 export const downloadQuery = z.strictObject({
   mode: z.enum(["auto", "direct", "proxy"]).default("auto"),
@@ -16,6 +17,7 @@ export const fileFilterSchema = z.strictObject({
   state: z.enum(["pending", "ready", "deleting"]).optional(),
   visibility: z.enum(["private", "public"]).optional(),
   instance_id: z.string().optional(),
+  folder_id: z.string().optional(),
   limit: z
     .string()
     .regex(/^\d+$/)
@@ -28,4 +30,19 @@ export const fileFilterSchema = z.strictObject({
     .transform(Number)
     .pipe(z.number().int().min(0).max(100000))
     .default(0),
+});
+export const moveFileSchema = z.strictObject({
+  folder_id: z.string().uuid().nullable().optional(),
+  visibility: z.enum(["private", "public"]).optional(),
+});
+export const folderFilterSchema = z.strictObject({
+  parent_id: z.string().optional(),
+});
+export const createFolderSchema = z.strictObject({
+  name: z.string(),
+  parent_id: z.string().uuid().nullable().optional(),
+});
+export const updateFolderSchema = z.strictObject({
+  name: z.string().optional(),
+  parent_id: z.string().uuid().nullable().optional(),
 });

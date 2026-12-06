@@ -2,9 +2,17 @@ import type { ImagePreviewer } from "./model";
 import type { Files } from "./service";
 import { Hono, type MiddlewareHandler } from "hono";
 import type { HTTPEnv } from "../../httpx/types";
-import { fileDTO } from "./dto";
-import { query } from "../../httpx/validation";
-import { fileFilterSchema, uploadQuery, downloadQuery } from "./schema";
+import { fileDTO, folderDTO } from "./dto";
+import { json, query } from "../../httpx/validation";
+import {
+  createFolderSchema,
+  downloadQuery,
+  fileFilterSchema,
+  folderFilterSchema,
+  moveFileSchema,
+  updateFolderSchema,
+  uploadQuery,
+} from "./schema";
 import { Fault } from "../../fault";
 /** 注册文件生命周期接口，由调用方指定必需和可选的认证链 */
 export function fileRoutes(
@@ -134,6 +142,7 @@ export function fileRoutes(
       state: f.state,
       visibility: f.visibility,
       instanceID: f.instance_id,
+      folderID: f.folder_id,
       limit: f.limit,
       offset: f.offset,
     });
@@ -163,6 +172,8 @@ export function fileRoutes(
       instanceID: input.instance_id,
       visibility: input.visibility,
       contentType,
+      folderID:
+        input.folder_id && input.folder_id !== "root" ? input.folder_id : null,
       body,
     });
     return c.json(fileDTO(file), 201);
@@ -172,6 +183,50 @@ export function fileRoutes(
   );
   app.delete("/files/:id", required, async (c) => {
     await files.delete(c.get("principal"), c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.patch("/files/:id", required, async (c) => {
+    const body = await json(c, moveFileSchema);
+    const updated = await files.updateFile(
+      c.get("principal"),
+      c.req.param("id"),
+      {
+        setFolder: "folder_id" in body,
+        folderID: body.folder_id ?? null,
+        visibility: body.visibility,
+      },
+    );
+    return c.json(fileDTO(updated));
+  });
+  app.get("/folders", required, async (c) => {
+    const { parent_id } = query(c, folderFilterSchema);
+    const items = await files.listFolders(c.get("principal"), parent_id ?? "");
+    return c.json({ items: items.map(folderDTO) });
+  });
+  app.post("/folders", required, async (c) => {
+    const body = await json(c, createFolderSchema);
+    const folder = await files.createFolder(
+      c.get("principal"),
+      body.name,
+      body.parent_id ?? null,
+    );
+    return c.json(folderDTO(folder), 201);
+  });
+  app.patch("/folders/:id", required, async (c) => {
+    const body = await json(c, updateFolderSchema);
+    const folder = await files.updateFolder(
+      c.get("principal"),
+      c.req.param("id"),
+      {
+        name: body.name,
+        setParent: "parent_id" in body,
+        parentID: body.parent_id ?? null,
+      },
+    );
+    return c.json(folderDTO(folder));
+  });
+  app.delete("/folders/:id", required, async (c) => {
+    await files.deleteFolder(c.get("principal"), c.req.param("id"));
     return c.body(null, 204);
   });
   return app;

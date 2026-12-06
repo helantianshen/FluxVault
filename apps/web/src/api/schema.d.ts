@@ -100,7 +100,44 @@ export interface paths {
         delete: operations["adminDeleteFile"];
         options?: never;
         head?: never;
+        /** 更新文件所在文件夹或可见性 */
+        patch: operations["adminUpdateFile"];
+        trace?: never;
+    };
+    "/admin/v1/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出文件夹 */
+        get: operations["adminListFolders"];
+        put?: never;
+        /** 创建文件夹 */
+        post: operations["adminCreateFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/folders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除空文件夹 */
+        delete: operations["adminDeleteFolder"];
+        options?: never;
+        head?: never;
+        /** 重命名或移动文件夹 */
+        patch: operations["adminUpdateFolder"];
         trace?: never;
     };
     "/admin/v1/files/{id}/content": {
@@ -292,6 +329,7 @@ export interface components {
             state: "pending" | "ready" | "deleting";
             /** @description 安全错误代码；空字符串表示没有记录错误。 */
             last_error: string;
+            folder_id?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -302,6 +340,20 @@ export interface components {
             total: number;
             limit: number;
             offset: number;
+        };
+        Folder: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            parent_id: string | null;
+            owner_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        FolderList: {
+            items: components["schemas"]["Folder"][];
         };
         LoginInput: {
             username: string;
@@ -517,6 +569,8 @@ export interface operations {
                 visibility?: "private" | "public";
                 /** @description instance_id */
                 instance_id?: string;
+                /** @description 所在文件夹 ID，传入 root 筛选根目录文件。 */
+                folder_id?: string;
                 /** @description limit */
                 limit?: number;
                 /** @description offset */
@@ -549,6 +603,8 @@ export interface operations {
                 instance_id: string;
                 /** @description visibility */
                 visibility?: "private" | "public";
+                /** @description 目标文件夹 ID，留空则放入根目录。 */
+                folder_id?: string;
             };
             header?: never;
             path?: never;
@@ -614,6 +670,143 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminUpdateFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 稳定资源 ID。 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    folder_id?: string | null;
+                    /** @enum {string} */
+                    visibility?: "private" | "public";
+                };
+            };
+        };
+        responses: {
+            /** @description 已移动 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["File"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminListFolders: {
+        parameters: {
+            query?: {
+                /** @description 父文件夹 ID；传入 root 仅列出根目录，省略时列出全部文件夹。 */
+                parent_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminCreateFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    parent_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 创建成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Folder"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminDeleteFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 稳定资源 ID。 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminUpdateFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 稳定资源 ID。 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    parent_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 更新成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Folder"];
+                };
             };
             default: components["responses"]["Error"];
         };

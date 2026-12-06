@@ -12,6 +12,15 @@ export interface VaultFile {
   state: FileState;
   locator: Locator | null;
   lastError: string;
+  folderID: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface Folder {
+  id: string;
+  name: string;
+  parentID: string | null;
+  ownerID: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -20,6 +29,7 @@ export interface FileFilter {
   state?: FileState;
   visibility?: Visibility;
   instanceID?: string;
+  folderID?: string;
   ownerID?: string;
   limit: number;
   offset: number;
@@ -36,6 +46,7 @@ export interface Upload {
   instanceID: string;
   visibility: Visibility;
   contentType: string;
+  folderID?: string | null;
   body: ReadableStream<Uint8Array>;
 }
 

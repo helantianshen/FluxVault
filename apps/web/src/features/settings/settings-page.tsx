@@ -1,15 +1,10 @@
 import { Info } from "lucide-react";
-import { useState } from "react";
 import { useSystem } from "./queries";
 import { LoadingState, ErrorState } from "../../components/states";
-import { Button } from "../../components/ui/button";
-import { useAuth } from "../auth/auth";
-import { ConnectionDialog } from "./connection-dialog";
 import { errorMessage, formatBytes } from "../../lib/utils";
+
 export function SettingsPage() {
   const query = useSystem();
-  const { connection } = useAuth();
-  const [connectionOpen, setConnectionOpen] = useState(false);
   return (
     <>
       <div className="page-heading">
@@ -18,26 +13,6 @@ export function SettingsPage() {
           <p>查看当前服务的运行与认证配置。</p>
         </div>
       </div>
-      <section className="settings">
-        <h2>API 连接</h2>
-        <dl className="settings-list">
-          <div>
-            <dt>管理 API 地址</dt>
-            <dd className="mono break-all">{connection.admin}</dd>
-          </div>
-          <div>
-            <dt>公开 API 地址</dt>
-            <dd className="mono break-all">{connection.public || "未配置"}</dd>
-          </div>
-        </dl>
-        <Button variant="secondary" onClick={() => setConnectionOpen(true)}>
-          更改 API 连接
-        </Button>
-        <ConnectionDialog
-          open={connectionOpen}
-          onOpenChange={setConnectionOpen}
-        />
-      </section>
       {query.isPending ? (
         <LoadingState />
       ) : query.error ? (
