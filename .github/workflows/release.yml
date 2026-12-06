@@ -25,7 +25,7 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci --prefix apps/web
       - run: npm --prefix apps/web run build
-      - name: Build Linux and Windows packages
+      - name: Build Linux, macOS, and Windows packages
         run: bash scripts/deploy/package.sh "$RUNNER_TEMP/fluxvault-release"
       - name: Verify standalone installer and panel
         run: |
@@ -73,4 +73,4 @@ jobs:
         run: >
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/fluxvault-release/*.tar.gz "$RUNNER_TEMP"/fluxvault-release/*.zip
           --verify-tag --generate-notes
-          --notes "Linux amd64 and arm64, plus Windows x64 (API executable and web panel). SQLite initializes automatically. D1 deployments require the migrations to be applied first. Read the README for installation and update instructions."
+          --notes "Linux, macOS (darwin), and Windows amd64/arm64 (API executable and web panel). SQLite initializes automatically. D1 deployments require the migrations to be applied first. Read the README for installation and update instructions."
