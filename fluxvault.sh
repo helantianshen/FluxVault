@@ -85,6 +85,9 @@ from urllib.request import build_opener, ProxyHandler, Request, urlopen
 
 CONFIG = Path("/etc/fluxvault")
 APP = Path("/opt/fluxvault")
+SQLITE_PATH = "/var/lib/fluxvault/fluxvault.db"
+DEFAULT_UPLOAD_MIB = 8
+MAX_UPLOAD_MIB = 2000
 PANEL = APP / "panel"
 STATE = CONFIG / "sites.json"
 API = CONFIG / "api.json"
@@ -274,6 +277,8 @@ def address(value):
 
 
 def render_nginx(state, api):
+    upload_mib = api_upload_mib(api)
+    transfer_timeout = max(120, upload_mib * 2)
     sites = {}
     roles = []
     if state.get("panel"):
@@ -302,7 +307,7 @@ def render_nginx(state, api):
             f"    server_name {'_' if port_only else host};",
             "    access_log /var/log/nginx/fluxvault-access.log;",
             "    error_log /var/log/nginx/fluxvault-error.log;",
-            "    client_max_body_size 8m;",
+            f"    client_max_body_size {upload_mib}m;",
         ]
         if tls:
             pair = state.get("certificates", {}).get(host)
@@ -321,9 +326,12 @@ def render_nginx(state, api):
                     f"        proxy_pass http://{upstream};",
                     "        proxy_set_header Host $http_host;",
                     "        proxy_set_header X-Forwarded-Proto $scheme;",
+                    "        proxy_http_version 1.1;",
+                    "        proxy_request_buffering off;",
                     "        proxy_buffering off;",
                     "        proxy_cache off;",
-                    "        proxy_read_timeout 130s;",
+                    f"        proxy_read_timeout {transfer_timeout + 10}s;",
+                    f"        proxy_send_timeout {transfer_timeout}s;",
                     "    }",
                     f"    location = /_fluxvault/{role}-health {{ proxy_pass http://{upstream}/healthz; }}",
                 ])
@@ -365,12 +373,15 @@ def ready(api):
                 raise ValueError("API 进程尚未启动。")
             for url in urls:
                 with LOCAL.open(url, timeout=1) as response:
-                    if json.load(response) != {"status": "ok", "mode": "d1", "backend": "go"}:
-                        raise ValueError("API 健康检查未收到 D1 服务响应。")
+                    if json.load(response) != {"status": "ok", "mode": api["mode"], "backend": "go"}:
+                        raise ValueError("API 健康检查收到意外的服务响应。")
+                    if ("max_upload_mib" in api
+                            and response.headers.get("X-FluxVault-Max-Upload-Bytes") != str(api_upload_mib(api) << 20)):
+                        raise RuntimeError("API 未应用上传上限，请先更新 API 组件。")
             return
         except (OSError, ValueError):
             time.sleep(0.5)
-    raise RuntimeError("API 启动后未通过健康检查。请检查 D1 迁移、凭据和端口：journalctl -u fluxvault-api -n 80")
+    raise RuntimeError("API 启动后未通过健康检查。请检查数据库、凭据和端口：journalctl -u fluxvault-api -n 80")
 
 
 def provider_env(providers):
@@ -506,25 +517,38 @@ def defaults(admin="", public=""):
 
 def fresh_api(state):
     allowed = state.get("panel", "")
-    print("请先在目标 D1 数据库应用项目迁移。安装器将使用下面填写的数据库。")
-    account = ask_valid("D1 Account ID", d1_account)
-    database = ask_valid("D1 Database ID", d1_database)
+    print("1 本地 SQLite（默认）\n2 Cloudflare D1")
     while True:
-        token = ask_secret("D1 读写 API Token").strip()
-        if token:
+        choice = ask("元数据库", "1")
+        if choice in ("1", "2"):
             break
-        print("D1 API Token 不能为空。", file=sys.stderr)
+        print("请选择 1 或 2。", file=sys.stderr)
+    database = {"mode": "sqlite", "sqlite": {"path": SQLITE_PATH}}
+    if choice == "2":
+        print("请先在目标 D1 数据库应用项目迁移。")
+        account = ask_valid("D1 Account ID", d1_account)
+        database_id = ask_valid("D1 Database ID", d1_database)
+        while True:
+            token = ask_secret("D1 读写 API Token").strip()
+            if token:
+                break
+            print("D1 API Token 不能为空。", file=sys.stderr)
+        database = {"mode": "d1", "d1": {"account_id": account, "database_id": database_id, "api_token": token}}
+    upload_mib = ask_valid("单文件上传上限（MiB）", upload_size, str(DEFAULT_UPLOAD_MIB))
+    needs_password = choice == "1" and not Path(SQLITE_PATH).is_file()
+    label = "初始管理员密码" if needs_password else "初始管理员密码（已有管理员时可留空）"
     while True:
-        password = ask_secret("初始管理员密码（已有管理员时可留空）")
-        if not password or 12 <= len(password.encode("utf-8")) <= 72:
+        password = ask_secret(label)
+        if 12 <= len(password.encode("utf-8")) <= 72 or (not needs_password and not password):
             break
         print("初始管理员密码需要 12 到 72 字节。", file=sys.stderr)
     return {
-        "mode": "d1", "public_address": "127.0.0.1:18080",
+        "public_address": "127.0.0.1:18080",
         "admin_address": "127.0.0.1:18081", "allowed_origin": allowed,
         "admin_username": ask("初始管理员用户名", "admin"), "admin_password": password,
         "jwt_secret": secrets.token_urlsafe(48), "jwt_hours": 12,
-        "d1": {"account_id": account, "database_id": database, "api_token": token},
+        "max_upload_mib": upload_mib,
+        **database,
     }
 
 
@@ -546,16 +570,56 @@ def d1_database(value):
     return value
 
 
+def upload_size(value):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,4}", value):
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= MAX_UPLOAD_MIB:
+        raise ValueError(f"上传上限须为 1 至 {MAX_UPLOAD_MIB} MiB 的整数。")
+    return value
+
+
+def api_upload_mib(api):
+    return upload_size(api.get("max_upload_mib", DEFAULT_UPLOAD_MIB))
+
+
+def telegram_url(value):
+    parsed = urlsplit(value)
+    host = parsed.hostname
+    port = parsed.port
+    if (not host or host.rstrip(".").lower() == "api.telegram.org" or parsed.username is not None
+            or parsed.path not in ("", "/") or "?" in value or "#" in value or port == 0
+            or any(char.isspace() for char in value)
+            or (parsed.scheme != "https" and not (parsed.scheme == "http"
+                and host in ("localhost", "127.0.0.1", "::1")))):
+        raise ValueError("请填写自托管 Bot API 的 HTTPS 根地址，或本机 HTTP 根地址。")
+    return value.rstrip("/")
+
+
+def telegram_files_root(value):
+    path = Path(value)
+    if not path.is_absolute() or path == path.parent or not path.is_dir():
+        raise ValueError("请填写已存在的 Bot API 文件目录的绝对路径。")
+    return str(path)
+
+
 def validate_api(api):
     address(api["admin_address"])
     address(api["public_address"])
     if api["allowed_origin"]:
         origin(api["allowed_origin"])
-    d1 = api["d1"]
-    d1_account(d1["account_id"])
-    d1_database(d1["database_id"])
-    if api["mode"] != "d1" or not d1["api_token"]:
-        raise ValueError("请使用 D1 模式并填写 D1 API Token。")
+    api_upload_mib(api)
+    if api["mode"] == "sqlite":
+        path = api.get("sqlite", {}).get("path", "")
+        if not isinstance(path, str) or not Path(path).is_absolute():
+            raise ValueError("sqlite.path 必须是本地数据库的绝对文件路径。")
+    elif api["mode"] == "d1":
+        d1 = api["d1"]
+        d1_account(d1["account_id"])
+        d1_database(d1["database_id"])
+        if not d1["api_token"]:
+            raise ValueError("请输入 D1 API Token。")
+    else:
+        raise ValueError("自托管 API 仅支持 sqlite 或 d1 模式。")
 
 
 def install(part, artifacts, release=None, state_override=None):
@@ -688,10 +752,13 @@ def summary(state):
     lines = ["FluxVault", f"下载源：{sources.get(source, source)}"]
     versions = state.get("versions", {})
     if state.get("api"):
+        api = load(API)
         lines.extend([
             f"API {versions.get('api', '本地构建')} · {'运行中' if active(SERVICE) else '已停止'}",
             f"管理 API：{display_origin(state, state['api']['admin'])}",
             f"公开 API：{display_origin(state, state['api']['public'])}",
+            f"数据库：{'SQLite' if api['mode'] == 'sqlite' else 'Cloudflare D1'}",
+            f"单文件上传上限：{api_upload_mib(api)} MiB",
         ])
     if state.get("panel"):
         running = not state.get("panel_paused") and active("nginx")
@@ -728,6 +795,7 @@ def config_menu(state):
     if state.get("api"):
         entries.extend([
             ("API 配置", ("config", "api")),
+            ("上传大小", ("upload-size",)),
             ("存储凭据", ("config", "providers")),
             ("Telegram 配置", ("telegram",)),
             ("API 对外地址和证书", None),
@@ -809,7 +877,7 @@ def uninstall(part, state):
         raise ValueError("所选组件尚未安装。")
     if not sys.stdin.isatty():
         raise ValueError("请在交互式终端确认卸载。")
-    print(f"将卸载本机组件：{'、'.join(targets)}。保留私有配置、D1 数据和远端文件。")
+    print(f"将卸载本机组件：{'、'.join(targets)}。保留私有配置、数据库和远端文件。")
     if ask("输入 uninstall 确认") != "uninstall":
         print("已取消。")
         return
@@ -925,6 +993,15 @@ def manage(args, state):
             api["allowed_origin"] = entry
         apply(state, api, providers, restart)
         print(f"浏览器访问：http://服务器IP:{port}")
+    elif action == "upload-size":
+        if not state.get("api"):
+            raise RuntimeError("API 尚未安装。")
+        current = api_upload_mib(api)
+        value = (ask_valid("单文件上传上限（MiB）", upload_size, str(current))
+                 if args.mib is None else args.mib)
+        api["max_upload_mib"] = value
+        apply(state, api, providers, restart=True)
+        print(f"单文件上传上限已设置为 {value} MiB。云端 Telegram 实例仍最多 20 MiB。")
     elif action == "site":
         if not state.get(part):
             raise RuntimeError(f"{part} 尚未安装。")
@@ -981,11 +1058,23 @@ def manage(args, state):
     elif action == "telegram":
         if not api:
             raise RuntimeError("API 尚未安装。")
-        token = ask_secret("Telegram Bot Token").strip()
-        chat = ask("Telegram Chat ID")
-        if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token) or not re.fullmatch(r"-?[0-9]+", chat):
+        prior = providers.get(args.ref, {})
+        token = ask_secret("Telegram Bot Token（直接回车保留已有 Token）").strip() or prior.get("bot_token", "")
+        chat = ask("Telegram Chat ID", prior.get("chat_id", "")).strip()
+        if not re.fullmatch(r"[1-9][0-9]*:[A-Za-z0-9_-]+", token) or not re.fullmatch(r"-?[1-9][0-9]*", chat):
             raise ValueError("Bot Token 或数字 Chat ID 的格式无效。")
-        providers[args.ref] = {"bot_token": token, "chat_id": chat}
+        secret = {"bot_token": token, "chat_id": chat}
+        print("1 Telegram 云端 Bot API\n2 自托管 Bot API（--local）")
+        while True:
+            mode = ask("Bot API", "2" if prior.get("api_url") else "1")
+            if mode in ("1", "2"):
+                break
+            print("请选择 1 或 2。", file=sys.stderr)
+        if mode == "2":
+            secret["api_url"] = ask_valid("Bot API 地址", telegram_url, prior.get("api_url", "http://127.0.0.1:8081"))
+            secret["files_root"] = ask_valid("Bot API 文件目录（FluxVault 服务用户需有读取权限）", telegram_files_root,
+                                             prior.get("files_root", "/var/lib/telegram-bot-api"))
+        providers[args.ref] = secret
         apply(state, api, providers, restart=True)
         print(f"已保存 {args.ref}。在面板创建 Telegram 存储实例，Secret 引用填写 {args.ref}。")
     elif action == "source":
@@ -1003,7 +1092,7 @@ def manage(args, state):
 def main():
     parser = argparse.ArgumentParser(prog="fluxvault", description="安装和管理 Linux 上的 FluxVault API、面板与网关。")
     public_commands = ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop",
-                       "logs", "config", "panel", "port", "site", "telegram", "update", "source", "uninstall")
+                       "logs", "config", "panel", "port", "upload-size", "site", "telegram", "update", "source", "uninstall")
     sub = parser.add_subparsers(dest="action", metavar="{" + ",".join(public_commands) + "}")
     for name in ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop"):
         sub.add_parser(name)
@@ -1016,6 +1105,8 @@ def main():
     panel.add_argument("--admin")
     panel.add_argument("--public")
     sub.add_parser("port", help="修改本机对外端口")
+    upload = sub.add_parser("upload-size", help="设置 API 单文件上传上限（MiB）")
+    upload.add_argument("mib", nargs="?", type=upload_size)
     site = sub.add_parser("site", help="修改面板或 API 对外地址")
     site.add_argument("part", choices=("api", "panel"))
     site.add_argument("address")

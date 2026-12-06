@@ -6,7 +6,9 @@ package providers
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -35,8 +37,10 @@ type GitHubConfig struct {
 
 // TelegramConfig 定义归档 Bot 和目标聊天
 type TelegramConfig struct {
-	BotToken string `json:"bot_token"`
-	ChatID   string `json:"chat_id"`
+	BotToken  string `json:"bot_token"`
+	ChatID    string `json:"chat_id"`
+	APIURL    string `json:"api_url,omitempty"`
+	FilesRoot string `json:"files_root,omitempty"`
 }
 
 var objectIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -77,6 +81,18 @@ func (c TelegramConfig) Validate() error {
 	if !botTokenPattern.MatchString(c.BotToken) || !chatIDPattern.MatchString(c.ChatID) {
 		return storageError()
 	}
+	if c.APIURL == "" && c.FilesRoot == "" {
+		return nil
+	}
+	u, err := url.Parse(c.APIURL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/") || strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), "api.telegram.org") {
+		return storageError()
+	}
+	loopback := u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()
+	if (u.Scheme != "https" && !(u.Scheme == "http" && loopback)) || !filepath.IsAbs(c.FilesRoot) || filepath.Dir(filepath.Clean(c.FilesRoot)) == filepath.Clean(c.FilesRoot) {
+		return storageError()
+	}
 	return nil
 }
 
@@ -113,22 +129,27 @@ func (s *Store) resolve(i storage.Instance) (binding, error) {
 		}
 		c.Endpoint = strings.TrimSuffix(c.Endpoint, "/")
 		c.Prefix = strings.Trim(c.Prefix, "/")
-		return binding{adapter: newS3(c, s.http), target: c.Endpoint + "/" + c.Bucket + "/" + c.Prefix}, nil
+		return binding{adapter: newS3(c, s.http), target: c.Endpoint + "/" + c.Bucket + "/" + c.Prefix, maxBytes: s.maxBytes}, nil
 	case "github":
 		var c GitHubConfig
 		if decodeConfig(raw, &c) != nil || c.Validate() != nil {
 			return binding{}, storageError()
 		}
 		a, err := newGitHub(c, s.http)
-		return binding{adapter: a, target: c.Owner + "/" + c.Repo + "/" + strconv.FormatInt(c.ReleaseID, 10)}, err
+		return binding{adapter: a, target: c.Owner + "/" + c.Repo + "/" + strconv.FormatInt(c.ReleaseID, 10), maxBytes: s.maxBytes}, err
 	case "telegram":
 		var c TelegramConfig
 		if decodeConfig(raw, &c) != nil || c.Validate() != nil {
 			return binding{}, storageError()
 		}
 		botID, _, _ := strings.Cut(c.BotToken, ":")
+		c.APIURL = strings.TrimSuffix(c.APIURL, "/")
 		a, err := newTelegram(c, s.http)
-		return binding{adapter: a, target: botID + "/" + c.ChatID}, err
+		limit := s.maxBytes
+		if c.APIURL == "" {
+			limit = min(limit, telegramCloudMaxBytes)
+		}
+		return binding{adapter: a, target: botID + "/" + c.ChatID, maxBytes: limit}, err
 	default:
 		return binding{}, storageError()
 	}

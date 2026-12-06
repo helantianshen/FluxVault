@@ -294,7 +294,7 @@ components:
       properties:
         mode:
           type: string
-          enum: [mock, d1]
+          enum: [mock, d1, sqlite]
         backend:
           type: string
           enum:
@@ -304,13 +304,15 @@ components:
           type: string
         max_file_bytes:
           type: integer
-          const: 8388608
+          minimum: 1048576
+          maximum: 2097152000
+          description: API 单文件上限（字节），存储实例可有更低的限制
         max_total_bytes:
           type: [integer, "null"]
           enum: [33554432, null]
-          description: mock 总量限制；d1 模式为 null，实际容量由 Provider 决定
+          description: mock 总量限制；持久化模式为 null，实际容量由 Provider 决定
         database:
           type: string
-          enum: [memory, d1]
+          enum: [memory, d1, sqlite]
         real_providers:
           type: boolean

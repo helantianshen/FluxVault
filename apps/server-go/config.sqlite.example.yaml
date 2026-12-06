@@ -1,0 +1,12 @@
+mode: sqlite
+public_address: 127.0.0.1:18080
+admin_address: 127.0.0.1:18081
+allowed_origin: http://127.0.0.1:5173
+admin_username: admin
+admin_password: "" # 首次启动需要 12 至 72 字节
+jwt_secret: "" # 至少 32 字节，重启时使用同一密钥
+jwt_hours: 12
+max_upload_mib: 8
+
+sqlite:
+  path: "" # 填写本地数据库文件的绝对路径

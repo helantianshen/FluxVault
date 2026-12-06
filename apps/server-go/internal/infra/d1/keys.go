@@ -10,7 +10,7 @@ import (
 	"fluxvault/server-go/internal/modules/identity"
 )
 
-type keyRepository struct{ *client }
+type keyRepository struct{ executor }
 type keyRow struct {
 	identity.APIKey
 	ScopesJSON string
@@ -27,7 +27,7 @@ func decodeKey(r keyRow) (identity.APIKey, error) {
 
 // ListKeys 返回摘要及权限元数据，HTTP 层继续使用安全 DTO
 func (r *keyRepository) ListKeys(ctx context.Context) ([]identity.APIKey, error) {
-	data, err := query[keyRow](ctx, r.client, "SELECT "+keyColumns+" FROM api_keys ORDER BY created_at DESC,id DESC")
+	data, err := query[keyRow](ctx, r.executor, "SELECT "+keyColumns+" FROM api_keys ORDER BY created_at DESC,id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +47,7 @@ func (r *keyRepository) FindKeyByHash(ctx context.Context, hash string) (identit
 	return r.find(ctx, "secret_hash", hash)
 }
 func (r *keyRepository) find(ctx context.Context, column, value string) (identity.APIKey, error) {
-	data, err := query[keyRow](ctx, r.client, "SELECT "+keyColumns+" FROM api_keys WHERE "+column+"=?", value)
+	data, err := query[keyRow](ctx, r.executor, "SELECT "+keyColumns+" FROM api_keys WHERE "+column+"=?", value)
 	if err != nil {
 		return identity.APIKey{}, err
 	}
@@ -67,7 +67,7 @@ func (r *keyRepository) CreateKey(ctx context.Context, k identity.APIKey) error 
 	if k.ExpiresAt != nil {
 		expiry = timestamp(*k.ExpiresAt)
 	}
-	_, err = query[keyRow](ctx, r.client, "INSERT INTO api_keys(id,name,secret_hash,prefix,scopes,status,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?) RETURNING "+keyColumns, k.ID, k.Name, k.Hash, k.Prefix, string(scopes), k.Status, expiry, timestamp(k.CreatedAt))
+	_, err = query[keyRow](ctx, r.executor, "INSERT INTO api_keys(id,name,secret_hash,prefix,scopes,status,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?) RETURNING "+keyColumns, k.ID, k.Name, k.Hash, k.Prefix, string(scopes), k.Status, expiry, timestamp(k.CreatedAt))
 	return err
 }
 
@@ -76,7 +76,7 @@ func (r *keyRepository) SetKeyStatus(ctx context.Context, id, status string) (id
 	if err := identity.ValidateStatus("enabled", status); err != nil {
 		return identity.APIKey{}, err
 	}
-	data, err := query[keyRow](ctx, r.client, "UPDATE api_keys SET status=? WHERE id=? AND (status<>'revoked' OR ?='revoked') RETURNING "+keyColumns, status, id, status)
+	data, err := query[keyRow](ctx, r.executor, "UPDATE api_keys SET status=? WHERE id=? AND (status<>'revoked' OR ?='revoked') RETURNING "+keyColumns, status, id, status)
 	if err != nil {
 		return identity.APIKey{}, err
 	}
@@ -91,7 +91,7 @@ func (r *keyRepository) SetKeyStatus(ctx context.Context, id, status string) (id
 
 // RotateKey 原子替换摘要与前缀，已撤销密钥不能轮换
 func (r *keyRepository) RotateKey(ctx context.Context, id, hash, prefix string) (identity.APIKey, error) {
-	data, err := query[keyRow](ctx, r.client, "UPDATE api_keys SET secret_hash=?,prefix=? WHERE id=? AND status<>'revoked' RETURNING "+keyColumns, hash, prefix, id)
+	data, err := query[keyRow](ctx, r.executor, "UPDATE api_keys SET secret_hash=?,prefix=? WHERE id=? AND status<>'revoked' RETURNING "+keyColumns, hash, prefix, id)
 	if err != nil {
 		return identity.APIKey{}, err
 	}

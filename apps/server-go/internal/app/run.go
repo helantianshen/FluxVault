@@ -23,7 +23,7 @@ import (
 func Run(c config.Config) error {
 	gin.SetMode(gin.ReleaseMode)
 	factory := Mock
-	if c.Mode == "d1" {
+	if c.Mode != "mock" {
 		factory = Persistent
 	}
 	routes, cleanup, err := factory(c)
@@ -42,7 +42,7 @@ func Run(c config.Config) error {
 		return err
 	}
 	defer admin.Close()
-	servers := server.NewServers(routes)
+	servers := server.NewServers(routes, c.TransferTimeout())
 
 	// 退出信号和任一服务异常都会进入同一关闭流程
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

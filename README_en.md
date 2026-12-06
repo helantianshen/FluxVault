@@ -2,31 +2,84 @@
 
 [简体中文](README.md) · English
 
-FluxVault hosts files on Telegram, GitHub Releases, and S3-compatible storage. It includes a React console and two backend implementations, a native Go server and a TypeScript Worker. Both expose the same OpenAPI contracts. Cloudflare D1 stores metadata in persistent mode.
+FluxVault hosts files on Telegram, GitHub Releases, and S3-compatible storage. The React console connects to a native Go server or a TypeScript Worker. The Go server supports SQLite and Cloudflare D1. The Worker uses D1 for persistent metadata. Source development defaults to mock mode.
 
-## Linux self-hosting
+## Deployment
 
-The installer supports Linux amd64 and arm64 with systemd. It checks the environment and uses apt, dnf, or yum to install Python 3.6+ or Nginx if missing. If you are installing the API, prepare a Cloudflare D1 database with its migrations applied and an API token. For HTTPS, prepare a domain and certificate. [D1 setup and migrations](docs/specs/d1.md)
+| Deployment | Components | Metadata |
+| --- | --- | --- |
+| [Linux installer](#linux-installer) | Go API and web console, together or on separate servers | SQLite by default, or Cloudflare D1 |
+| [Windows Server](#windows-server) | Go API executable and a static console served by IIS or another web server | SQLite or Cloudflare D1 |
+| [Cloudflare](#cloudflare) | API on Workers and console on Pages | Cloudflare D1 |
 
-Download directly from GitHub and run:
+The SQLite, upload-limit, and self-hosted Telegram Bot API instructions require a version that includes those features. The `v0.1.4` release still requires D1 for the persistent Go API and caps each file at 8 MiB.
+
+### Linux installer
+
+Supported on Linux amd64 and arm64 with systemd. The script checks the environment and installs Python 3.6+ or Nginx through apt, dnf, or yum if needed. Choose either command. You can omit `sudo` in a root shell.
+
+**Download directly from GitHub and run**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh && sudo bash fluxvault.sh
 ```
 
-Or download and run through the accelerator:
+**Download through the accelerator and run**
 
 ```bash
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh && sudo bash fluxvault.sh
 ```
 
-You can omit `sudo` when already running as root. Choose the panel, the API, or both, then select a release download source. For a split deployment, run the same script on each server and choose its component. To build and install from a source checkout, run `bash scripts/deploy/install.sh`.
+**Install the API and console on one server**
 
-Enter a public-facing port (8080 by default), then open `http://SERVER_IP:8080`. The panel and API share the port when installed together. You can point a DNS A record at the server later and use the same port. Configure the domain and certificate from the settings menu when enabling HTTPS. For split deployments, enter the remote API address in the panel and set the API's `allowed_origin` to the panel's browser address.
+1. Choose the option to install both components, then choose a release download source. The installer verifies the SHA-256 digest of the package.
+2. Enter the public-facing port or press Enter to use `8080`. Allow that TCP port in your firewall or cloud security group where applicable. You can start with the server IP.
+3. Choose SQLite to initialize `/var/lib/fluxvault/fluxvault.db` automatically. For D1, apply migrations first and enter the Account ID, Database ID, and a read/write API token. Upgrades keep the existing database. [D1 setup and migrations](docs/specs/d1.md)
+4. Enter the per-file upload limit (8 MiB by default), initial administrator password (12 to 72 bytes), and username (default `admin`). Open `http://SERVER_IP:8080` with the port you selected and sign in. If the database already contains an administrator, use that account. The console and API share this address.
+5. Add a storage instance. For Telegram, configure the bot first, then upload and download a file from the console to check the connection. [Telegram storage](#telegram-storage)
 
-After installation, run `sudo fluxvault` from any directory, or simply `fluxvault` as root. The menu shows the installed versions, statuses, and addresses. Use it to update, start, stop, restart, configure, view logs, or uninstall. The settings menu lets you switch between direct, accelerated, and custom release downloads.
+**Install the console and API on separate servers**
 
-### Command reference
+1. Choose API only on the API server, then set its port, database, and administrator account. Choose console only on the console server and set its port.
+2. Run `sudo fluxvault config api` on the API server and set `allowed_origin` to the exact browser origin of the console, for example `http://192.0.2.10:8080`.
+3. Open the console and select the API connection settings on the sign-in screen. Enter the API server address for both Admin and Public, for example `http://192.0.2.20:8080`. Include the scheme and port and omit the `/admin/v1` and `/api/v1` paths. Save and sign in with the API server's account.
+
+To use a domain, point DNS at the server. For HTTPS, configure the site address and certificate from the global settings menu. An HTTPS console should connect to an HTTPS API. To build from a source checkout, run `bash scripts/deploy/install.sh`. [Go API and gateway configuration](docs/specs/go-deployment.md)
+
+### Windows Server
+
+1. Download and extract `fluxvault-windows-amd64.zip` from [GitHub Releases](https://github.com/helantianshen/FluxVault/releases).
+2. Copy `config.sqlite.example.yaml` to `config.sqlite.local.yaml`. Set the absolute database path, administrator password, JWT secret, and console `allowed_origin`. Run `.\fluxvault-api.exe -config config.sqlite.local.yaml`.
+3. Serve the `panel` directory with IIS or another static web server. Expose the Admin and Public APIs through a gateway, then enter their addresses on the console sign-in screen. [Full Windows instructions (Chinese)](docs/specs/windows-deployment.md)
+
+### Cloudflare
+
+1. Create a D1 database and apply the project migrations.
+2. Deploy the Hono Worker with separate Admin and Public API domains. Set the console origin, bootstrap administrator password, and JWT secret.
+3. Build the React console and upload `apps/web/dist` to Pages. Configure the two Worker addresses in the console. [Full Cloudflare instructions (Chinese)](docs/specs/cloudflare-deployment.md#新环境部署)
+
+## Telegram storage
+
+| Upload route | Requirements | Per-file limit |
+| --- | --- | --- |
+| Cloud Bot API | Bot token and the channel or group chat ID | Up to 20 MiB on the Go API and 8 MiB on the Worker |
+| Self-hosted Bot API with the Go API | Run the official `telegram-bot-api --local` service on the same server with your `api_id` and `api_hash` | Configurable up to 2000 MiB in FluxVault, subject to Telegram and network limits |
+
+### Cloud Bot API
+
+1. Create a bot or use an existing one. Add it to the target channel or group, give it permission to send files, and get the bot token and numeric chat ID.
+2. On Linux, run `sudo fluxvault telegram`, enter the token and chat ID, and choose the cloud Bot API. On Windows, set `TG_ARCHIVE` in the API process environment. For the Worker, set a secret with the same name. The fields are `bot_token` and `chat_id`. [Credentials example](config/provider-secrets.example.json)
+3. In the console, open storage instances and add a Telegram instance with the secret reference `TG_ARCHIVE`. Select the instance when uploading. To raise the default 8 MiB limit on a Linux Go API, use `sudo fluxvault upload-size 20`.
+
+### Self-hosted Bot API for large files
+
+1. Install the official Telegram Bot API server on the Go API host. Obtain `api_id` and `api_hash`, bind the service to loopback with `--local`, and set its file directory. Install the Bot API service separately, then use the FluxVault script to connect it. [Installation and startup example (Chinese)](docs/specs/provider-sdks.md#telegram-大文件)
+2. When migrating an existing bot from the cloud API, follow Telegram's `logOut` procedure. On Linux, run `sudo fluxvault telegram` and choose the self-hosted option. Enter the Bot API address (for example `http://127.0.0.1:8081`) and the file directory. Keep the same bot, chat ID, and secret reference to reuse the existing instance. [Telegram migration procedure](https://core.telegram.org/bots/api#logout)
+3. For example, run `sudo fluxvault upload-size 200` to set the Go API and Nginx to 200 MiB. Upload a file through that instance and download the original to verify the setup. On Windows, set `max_upload_mib` and the gateway request limit manually. [Windows settings (Chinese)](docs/specs/windows-deployment.md)
+
+## Global management commands
+
+After installation, use `sudo fluxvault` from any directory, or `fluxvault` in a root shell. The menu supports updates, start and stop, restarts, settings, logs, and uninstalling. Change the per-file limit under Settings → Upload size. Under Settings → Download source, select direct, accelerated, or custom downloads. Custom prefixes use HTTPS and end with `/`.
 
 Run `fluxvault --help` for the command list or `fluxvault <command> --help` for its options. The examples use a root shell. Add `sudo` for management operations from a regular account.
 
@@ -42,26 +95,19 @@ Run `fluxvault --help` for the command list or `fluxvault <command> --help` for 
 | `fluxvault panel-start` / `fluxvault panel-stop` | Enable or disable the panel |
 | `fluxvault reload` | Check and reload Nginx |
 | `fluxvault port` | Change the public-facing port |
+| `fluxvault upload-size [MiB]` | Set the per-file limit and apply it to the API and Nginx |
 | `fluxvault logs api [-f]` / `fluxvault logs panel [-f]` | View API or panel logs, optionally following them |
 | `fluxvault config api` / `fluxvault config providers` | Edit and apply API configuration or storage credentials |
-| `fluxvault telegram [--ref NAME]` | Set the bot token and chat ID interactively. The default reference is `TG_ARCHIVE`. |
+| `fluxvault telegram [--ref NAME]` | Set the bot token, chat ID, and Bot API mode. The default reference is `TG_ARCHIVE`. |
 | `fluxvault panel [--admin URL] [--public URL]` | Set the panel's default Admin and Public API addresses |
 | `fluxvault site panel URL [--cert CERT --key KEY]` | Change the panel URL and certificate |
 | `fluxvault site api ADMIN_URL --public PUBLIC_URL [--cert CERT --key KEY] [--public-cert CERT --public-key KEY]` | Change the API addresses and certificates |
 | `fluxvault source` | Choose a release download source interactively |
 | `fluxvault source direct` / `fluxvault source fast` / `fluxvault source custom HTTPS_PREFIX` | Set direct, default accelerated, or custom accelerated downloads |
 | `fluxvault update [api, panel, or all] [--tag vX.Y.Z]` | Update one component or all components installed on this server |
-| `fluxvault uninstall [api, panel, or all]` | Confirm and remove the selected components while keeping configuration, D1 data, and remote files |
+| `fluxvault uninstall [api, panel, or all]` | Confirm and remove the selected components while keeping configuration, database, and remote files |
 
 </details>
-
-A custom acceleration prefix must use HTTPS and end with `/`. Release downloads are checked against their SHA-256 digest. When creating a Telegram storage instance in the web console, use the secret reference configured on the server.
-
-In the file details, copy an image share link to open a standalone preview page with an original download link. Use the image preview URL for Markdown embeds.
-
-## Windows Server
-
-Download `fluxvault-windows-amd64.zip` from [GitHub Releases](https://github.com/helantianshen/FluxVault/releases). It includes both `fluxvault-api.exe` and the complete static web panel in `panel`. You can run the API and host the panel with IIS or another web server on the same machine. [Windows deployment instructions (Chinese)](docs/specs/windows-deployment.md)
 
 ## Local development
 

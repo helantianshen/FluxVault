@@ -84,12 +84,16 @@ func (s *Service) Upload(ctx context.Context, p identity.Principal, cmd UploadIn
 	locator, size, err := s.objectStore.Upload(ctx, instance, f.ID, cmd.Body)
 	if err != nil {
 		code := "storage_failure"
+		message := "上传未完成，文件记录已保留供排查"
 		var e *fault.Error
 		if errors.As(err, &e) {
 			code = e.Code
+			if code == "payload_too_large" {
+				message = e.Message
+			}
 		}
 		_ = s.fileRepo.RecordFailure(context.WithoutCancel(ctx), f.ID, code)
-		return File{}, &fault.Error{Code: code, Message: "上传未完成，文件记录已保留供排查", FileID: f.ID}
+		return File{}, &fault.Error{Code: code, Message: message, FileID: f.ID}
 	}
 	// 远端成功不等于业务完成，只有条件更新成功才返回 ready
 	fileID := f.ID

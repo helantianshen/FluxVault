@@ -15,25 +15,20 @@ import (
 
 // Store 按实例配置分派 SDK 操作，并隐藏远端凭据和错误详情
 type Store struct {
-	secrets SecretResolver
-	http    *http.Client
+	secrets  SecretResolver
+	http     *http.Client
+	maxBytes int64
 }
 
 var _ file.ObjectStore = (*Store)(nil)
 
-// New 复制 HTTP 客户端并禁用自动重定向，默认请求超时两分钟
-func New(secrets SecretResolver, client *http.Client) *Store {
-	c := http.Client{Timeout: 2 * time.Minute}
-	if client != nil {
-		c = *client
-		if c.Timeout == 0 {
-			c.Timeout = 2 * time.Minute
-		}
-	}
+// New creates the client for provider requests and disables automatic redirects.
+func New(secrets SecretResolver, maxBytes int64, transferTimeout time.Duration) *Store {
+	c := http.Client{Timeout: transferTimeout}
 	c.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	return &Store{secrets: secrets, http: &c}
+	return &Store{secrets: secrets, http: &c, maxBytes: maxBytes}
 }
 
 // storageError 返回不包含远端 URL、签名或凭据的统一存储错误
@@ -50,7 +45,7 @@ func (s *Store) Upload(ctx context.Context, i storage.Instance, id string, body 
 	if err != nil {
 		return storage.Locator{}, 0, storageError()
 	}
-	f, size, cleanup, err := spool(ctx, body)
+	f, size, cleanup, err := spool(ctx, body, b.maxBytes)
 	if err != nil {
 		return storage.Locator{}, 0, err
 	}

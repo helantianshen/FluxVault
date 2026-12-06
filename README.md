@@ -2,33 +2,84 @@
 
 简体中文 · [English](README_en.md)
 
-多存储源文件托管服务的首阶段工程基础。Go Native 与 TypeScript/Hono Worker 独立运行，使用相同的 Public/Admin OpenAPI；React 管理台对接其中任意一个后端。默认运行本地 mock 闭环；S3（RustFS/MinIO）、GitHub Release、Telegram 的 SDK 适配器已实现，仅在显式 D1 模式启用，RustFS S3 曾完成显式真实往返验证，D1 仓储已实现，远程账户连接待填写配置后单独验收。
+FluxVault 支持将文件存放在 Telegram、GitHub Releases 和 S3 兼容存储中。React 管理台可连接 Go Native 或 TypeScript/Hono Worker。Go API 支持本地 SQLite 和 Cloudflare D1，Worker 的持久化模式使用 Cloudflare D1。源码开发默认使用 mock。
 
-## 快速运行
+## 部署方式
 
-### Linux 自托管
+| 部署方式 | 安装内容 | 元数据库 |
+| --- | --- | --- |
+| [Linux 一键安装](#linux-一键安装) | Go API 和面板可同机或分开安装 | SQLite（默认）或 Cloudflare D1 |
+| [Windows Server](#windows-server) | 运行 Go API 的 EXE，面板由 IIS 等静态服务器托管 | SQLite 或 Cloudflare D1 |
+| [Cloudflare](#cloudflare) | Workers 运行 API，Pages 托管面板 | Cloudflare D1 |
 
-支持运行 systemd 的 Linux amd64 和 arm64。脚本先检查环境，并使用可用的 apt、dnf 或 yum 补装缺少的 Python 3.6+ 和 Nginx。安装 API 前准备已完成迁移的 Cloudflare D1 数据库和 API Token。使用 HTTPS 时，准备域名和证书。[D1 配置与迁移](docs/specs/d1.md)
+下面的 SQLite、上传大小菜单和自托管 Telegram Bot API 配置适用于包含这些功能的版本。使用 `v0.1.4` 发行包时，Go API 仍需 D1，单文件上限为 8 MiB。
 
-从 GitHub 直连下载并运行：
+### Linux 一键安装
+
+支持运行 systemd 的 Linux amd64 和 arm64。安装器检查环境，并通过 apt、dnf 或 yum 补装缺少的 Python 3.6+ 和 Nginx。以下两条命令任选一条，已在 root 终端时可省略 `sudo`。
+
+**从 GitHub 直连下载并运行**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh && sudo bash fluxvault.sh
 ```
 
-通过加速地址下载并运行：
+**通过加速地址下载并运行**
 
 ```bash
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/FluxVault/main/fluxvault.sh -o fluxvault.sh && sudo bash fluxvault.sh
 ```
 
-已在 root 终端时可省略 `sudo`。在菜单中选择「只安装面板」「只安装 API」或「安装两者」，然后选择发行包下载源。分开部署时，两台服务器运行同一个脚本，各自选择所需组件。也可在源码目录运行 `bash scripts/deploy/install.sh`。
+**同一台服务器安装 API 和面板**
 
-安装时填写对外端口（默认 `8080`），完成后打开 `http://服务器IP:8080`。同机安装的面板与 API 共用该端口。域名可稍后添加 A 记录指向服务器，使用同一端口访问；配置 HTTPS 时再通过「修改设置」填写域名和证书。分开部署时，在面板填写另一台服务器的 API 地址，并在 API 配置中将 `allowed_origin` 设为面板的访问地址。
+1. 选择「安装 API 和面板」，再选发行包下载源。安装器会校验下载包的 SHA-256。
+2. 填写对外端口，直接回车使用 `8080`。如有防火墙或云安全组，放行该 TCP 端口。可以先用服务器 IP 访问。
+3. 元数据库选 SQLite，安装器会在 `/var/lib/fluxvault/fluxvault.db` 自动建库。若选 D1，先完成迁移，再填 Account ID、Database ID 和读写 API Token。已有 D1 安装升级时沿用原数据库。 [D1 配置与迁移](docs/specs/d1.md)
+4. 填写单文件上传上限（默认 8 MiB）、初始管理员密码（12 至 72 字节）和用户名（默认 `admin`）。安装完成后打开 `http://服务器IP:8080`（替换为实际端口），用刚设置的账号登录。连接已有管理员的数据库时用原账号。面板和 API 共用此地址。
+5. 登录后按需添加存储实例。使用 Telegram 时，按照下方步骤先配置 Bot，再到面板上传一个文件，确认能下载。 [Telegram 存储](#telegram-存储)
 
-安装后，在任意目录运行 `sudo fluxvault`，root 用户直接运行 `fluxvault`。菜单显示版本、状态和地址，提供更新、启停、重启、修改设置、日志和卸载。官方直连、默认加速和自定义加速在「修改设置 → 下载源」中切换。
+**面板与 API 分开安装**
 
-#### 查看命令
+1. 在 API 服务器选择「只安装 API」，填写对外端口、数据库和管理员账号。在面板服务器选择「只安装面板」，填写面板端口。
+2. 在 API 服务器运行 `sudo fluxvault config api`，把 `allowed_origin` 设为浏览器访问面板的完整地址，例如 `http://192.0.2.10:8080`。
+3. 打开面板，在登录页点「设置 API 连接」。管理 API 和公开 API 都填 API 服务器的对外地址，例如 `http://192.0.2.20:8080`。填写地址时保留协议和端口，不加 `/admin/v1` 或 `/api/v1`。保存后用 API 服务器上设置的账号登录。
+
+配置域名时先把 DNS 指向服务器。开启 HTTPS 时，从全局菜单「修改设置」填写站点地址和证书。使用 HTTPS 面板时，API 也应提供 HTTPS。源码检出目录可运行 `bash scripts/deploy/install.sh` 构建安装。 [Go API 与网关说明](docs/specs/go-deployment.md)
+
+### Windows Server
+
+1. 从 [GitHub Releases](https://github.com/helantianshen/FluxVault/releases) 下载并解压 `fluxvault-windows-amd64.zip`。
+2. 复制 `config.sqlite.example.yaml` 到 `config.sqlite.local.yaml`，填写数据库绝对路径、管理员密码、JWT 密钥和面板的 `allowed_origin`，然后运行 `.\fluxvault-api.exe -config config.sqlite.local.yaml`。
+3. 将压缩包中的 `panel` 目录设为 IIS 或其他静态服务器的站点根目录。用网关公开管理和公开 API，再在面板登录页填写两个地址。 [Windows 完整部署步骤](docs/specs/windows-deployment.md)
+
+### Cloudflare
+
+1. 创建 D1 数据库并应用项目迁移。
+2. 部署 Hono Worker，为管理 API 和公开 API 分别绑定域名，设置面板来源、管理员初始化密码及 JWT Secret。
+3. 构建 React 面板并将 `apps/web/dist` 上传到 Pages。面板的 API 连接填写两个 Worker 地址。 [Cloudflare 完整部署步骤](docs/specs/cloudflare-deployment.md#新环境部署)
+
+## Telegram 存储
+
+| 上传方式 | 需要准备 | 单文件上限 |
+| --- | --- | --- |
+| 云端 Bot API | Bot Token、频道或群组的 Chat ID | Go API 最高 20 MiB；Worker 最高 8 MiB |
+| 自托管 Bot API（Go API） | 同一台服务器运行官方 `telegram-bot-api --local`，并准备 `api_id`、`api_hash` | FluxVault 可配置至 2000 MiB，实际受 Telegram 和网络限制 |
+
+### 云端 Bot API
+
+1. 在 Telegram 创建 Bot 或使用现有 Bot。把它加入要存文件的频道或群组，给它发文件的权限，准备 Bot Token 和数字 Chat ID。
+2. Linux 上运行 `sudo fluxvault telegram`，填写这两项，选择「Telegram 云端 Bot API」。Windows 在 API 进程的环境中设置 `TG_ARCHIVE`，Worker 将同名值写成 Secret。字段为 `bot_token` 和 `chat_id`。 [凭据格式](config/provider-secrets.example.json)
+3. 在面板打开「存储实例 → 添加实例」，存储源选 Telegram，`Secret 引用` 填 `TG_ARCHIVE`。上传文件时选择该实例。Go API 若仍使用默认的 8 MiB，可运行 `sudo fluxvault upload-size 20`。
+
+### 自托管 Bot API（大文件）
+
+1. 在 Go API 所在的服务器安装官方 Telegram Bot API 程序，申请 `api_id` 和 `api_hash`，以 `--local` 模式监听本机，并设置文件目录。FluxVault 的安装脚本负责连接该服务，Bot API 程序需要单独安装。 [安装与启动示例](docs/specs/provider-sdks.md#telegram-大文件)
+2. 如果继续用现有 Bot，从云端迁移时按 Telegram 的 `logOut` 流程切换。在 Linux 运行 `sudo fluxvault telegram`，选择「自托管 Bot API」，填服务地址（如 `http://127.0.0.1:8081`）和文件目录。使用原 Bot、Chat ID 和 Secret 引用可继续使用原实例。 [Telegram 切换说明](https://core.telegram.org/bots/api#logout)
+3. 运行 `sudo fluxvault upload-size 200`，将 Go API 和 Nginx 的上限设为 200 MiB。然后在面板选择该 Telegram 实例，上传后下载原文件检查。Windows 手动设置 `max_upload_mib` 和网关的请求上限。 [Windows 配置](docs/specs/windows-deployment.md)
+
+## 全局管理命令
+
+安装后可在任意目录运行 `sudo fluxvault`，root 用户直接运行 `fluxvault`。菜单可更新、启停、重启、修改配置、查看日志和卸载。通过「修改设置 → 上传大小」调整单文件限制，通过「修改设置 → 下载源」切换直连、默认加速或自定义加速。自定义前缀使用 HTTPS 并以 `/` 结尾。
 
 运行 `fluxvault --help` 查看命令，运行 `fluxvault <子命令> --help` 查看参数。下表以 root 终端为例，普通用户执行管理操作时加 `sudo`。
 
@@ -44,26 +95,21 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 | `fluxvault panel-start` / `fluxvault panel-stop` | 启用或停用面板 |
 | `fluxvault reload` | 检查并重载 Nginx |
 | `fluxvault port` | 修改对外服务端口 |
+| `fluxvault upload-size [MiB]` | 设置单文件上限并同步应用到 API 和 Nginx |
 | `fluxvault logs api [-f]` / `fluxvault logs panel [-f]` | 查看 API 或面板日志，加 `-f` 持续跟踪 |
 | `fluxvault config api` / `fluxvault config providers` | 编辑并应用 API 配置或存储凭据 |
-| `fluxvault telegram [--ref 名称]` | 交互配置 Bot Token 和 Chat ID，默认引用 `TG_ARCHIVE` |
+| `fluxvault telegram [--ref 名称]` | 配置 Bot Token、Chat ID 和 Bot API 模式，默认引用 `TG_ARCHIVE` |
 | `fluxvault panel [--admin 地址] [--public 地址]` | 设置面板默认的管理 API 和公开 API 地址 |
 | `fluxvault site panel 地址 [--cert 证书 --key 私钥]` | 修改面板站点地址和证书 |
 | `fluxvault site api 管理地址 --public 公开地址 [--cert 证书 --key 私钥] [--public-cert 证书 --public-key 私钥]` | 修改 API 对外地址和证书 |
 | `fluxvault source` | 从菜单切换发行包下载源 |
 | `fluxvault source direct` / `fluxvault source fast` / `fluxvault source custom HTTPS前缀` | 使用官方直连、默认加速或自定义加速 |
 | `fluxvault update [api、panel 或 all] [--tag vX.Y.Z]` | 更新已安装的组件，省略组件时更新本机全部已安装组件 |
-| `fluxvault uninstall [api、panel 或 all]` | 确认后卸载所选组件，保留私有配置、D1 数据和远端文件 |
+| `fluxvault uninstall [api、panel 或 all]` | 确认后卸载所选组件，保留私有配置、数据库和远端文件 |
 
 </details>
 
-自定义加速前缀使用 HTTPS 并以 `/` 结尾。发行包下载后校验 SHA-256。在面板创建 Telegram 存储实例时，Secret 引用填服务器上配置的名称。
-
-### Windows Server 自托管
-
-从 [GitHub Releases](https://github.com/helantianshen/FluxVault/releases) 下载 `fluxvault-windows-amd64.zip`。包内包含 `fluxvault-api.exe` 和完整的 `panel` 静态面板，两者可以部署在同一台 Windows Server 上。[Windows 部署说明](docs/specs/windows-deployment.md)
-
-### 本地开发
+## 本地开发
 
 需要 Go 1.26+、Node 24、npm 和 Python 3（迁移检查）。从项目根目录安装前端与工具依赖：
 
@@ -110,9 +156,9 @@ VITE_ADMIN_API_URL=http://127.0.0.1:8787 VITE_PUBLIC_API_URL=http://127.0.0.1:87
 
 两端数据独立。部署时只选择一种后端；未来真实 Worker 接入需分离 Public/Admin 主机入口，不能直接发布当前本地 mock 配置。
 
-## D1 配置
+## 数据库配置
 
-填写 `apps/server-go/config.d1.local.yaml`（Go），或 `apps/worker-ts/wrangler.d1.local.jsonc` 与 `.dev.vars.d1`（Worker）。本机私密副本已创建并被 Git 忽略；新检出从相邻 example 文件复制。完整字段、迁移及启动说明见 [D1 接入](docs/specs/d1.md)。本轮尚未连接远程 D1。
+Go API 手动部署可使用 SQLite 或 D1 配置，Worker 使用 D1 绑定。请从对应示例复制本地配置后再填写凭据。 [Go 配置](docs/specs/go-deployment.md) · [D1 配置与迁移](docs/specs/d1.md)
 
 ## 已有功能
 
@@ -134,7 +180,7 @@ apps/
   worker-ts/       Hono + Zod + JOSE，本地 workerd
   web/             React + Vite + Tailwind + Radix + TanStack Query
 contracts/         OpenAPI 3.1，两端接口唯一来源
-database/         D1 SQL migrations（远程迁移需显式执行）
+database/         SQLite 与 D1 的 SQL 迁移
 design/prototype/  已获认可的交互原型
 docs/specs/        模块组织、业务边界与阶段验收
 scripts/           OpenAPI 类型生成
@@ -151,9 +197,9 @@ AGENTS.md          项目规则、契约例外与验证入口
 
 ## 真实存储 SDK
 
-两端的 `infra/providers` 包含可编译、可测试的真实 SDK 适配器。`app/sdk.go` / `app/sdk.ts` 提供工厂，由显式 D1 组装入口调用，默认入口保持 mock。Go 使用 AWS SDK v2、go-github、go-telegram/bot；Worker 使用 AWS SDK v3、Octokit、grammY Web。
+两端的 `infra/providers` 提供真实存储适配器。Go 在 SQLite 和 D1 模式下使用这些适配器，Worker 在 D1 模式下启用。Go 使用 AWS SDK v2、go-github、go-telegram/bot；Worker 使用 AWS SDK v3、Octokit、grammY Web。
 
-实例的 Secret 引用对应一个环境变量/Cloudflare Secret 中的 JSON 字符串，格式见 [配置示例](config/provider-secrets.example.json)。填入 Secret 不会自动启用 SDK；真实运行需显式选择 D1 配置、完成迁移和独立联调。范围、目标绑定、错误处理与限制见 [SDK 接入说明](docs/specs/provider-sdks.md)。
+存储实例的 Secret 引用，对应服务进程环境变量或 Cloudflare Secret 中的同名 JSON 字符串。 [配置示例](config/provider-secrets.example.json) · [存储适配器说明](docs/specs/provider-sdks.md)
 
 ## 验证
 
@@ -182,7 +228,7 @@ Worker 的 `build` 仅 `wrangler deploy --dry-run`，不会部署。CI 保留格
 
 mock 每个文件最大 8 MiB、对象总量最多 32 MiB，上传预留配额并限制读取；Go 对象写入专用临时目录，Worker 对象在内存中。它们是本地资源保护值，不是实际 Provider 限制。浏览器下载当前有界 mock 文件使用 Blob，真实大文件需在下一阶段确认流式下载方案。
 
-D1 Repository 与持久化管理员首次初始化已实现，配置填写入口及迁移步骤见 [D1 接入说明](docs/specs/d1.md)。S3 直传和完成核验仍待实现。Linux 自托管通过全局脚本应用配置并重启 API。开发入口默认使用 mock。退出只清除浏览器会话，删除面板账号会使该账号的已有会话失效。
+SQLite 和 D1 均支持首次初始化持久化管理员，配置见 [Go 部署说明](docs/specs/go-deployment.md)。S3 直传和完成核验仍待实现。Linux 自托管通过全局脚本应用配置并重启 API。开发入口默认使用 mock。退出只清除浏览器会话，删除面板账号会使该账号的已有会话失效。
 
 下一阶段需配置 D1 与相应 Provider Secrets，再分别验收流式读写、平台限制、限流/超时、远端删除失败补偿、并发条件更新与生产入口隔离。[工程 Spec](docs/specs/foundation.md) 保留了需要单独确认的 S3 直传契约取舍。
 
@@ -198,7 +244,7 @@ D1 Repository 与持久化管理员首次初始化已实现，配置填写入口
 
 TS Worker 的 D1 模式对 Public 下载入口启用 Cache API，公开文件正文内部缓存 1 小时；每次请求仍先检查身份、文件权限与 ready 状态。管理下载和私有下载不缓存，浏览器响应保持 `Cache-Control: no-store`。缓存失败退回正常代理下载，Telegram 凭据和远端地址不进入公开链接。mock 不启用此缓存。
 
-Go 的 D1 模式提供同样的公开正文缓存边界，使用进程内一小时缓存，总正文上限 32 MiB、256 项；私有、管理和 mock 入口不缓存。附件仍流式转发，完整成功后才保存副本。
+Go 持久化模式同样缓存公开正文一小时，总正文上限 32 MiB、256 项。私有、管理和 mock 入口跳过缓存。附件流式转发，完整成功后才保存副本。
 
 缓存按当前请求主机（Worker 还区分协议）、文件路径和元数据更新时间隔离，查询参数不创建额外正文副本。删除后新请求通过元数据检查被拒绝，不依赖各节点立即清除缓存；已经开始的下载和已保存副本无法撤回。不要在网关前再配置绕过业务检查的整页缓存规则。文件仍按附件下载，不增加 Range 或私有签名分享。
 

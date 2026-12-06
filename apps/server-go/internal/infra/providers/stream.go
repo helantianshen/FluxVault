@@ -12,8 +12,8 @@ import (
 	"strings"
 )
 
-// spool 将最多 8 MiB 正文写入 0600 临时文件并回到起点，失败立即清理资源
-func spool(ctx context.Context, body io.Reader) (*os.File, int64, func(), error) {
+// spool 将有界正文写入 0600 临时文件并回到起点，失败立即清理资源
+func spool(ctx context.Context, body io.Reader, maxBytes int64) (*os.File, int64, func(), error) {
 	f, err := os.CreateTemp("", "fluxvault-upload-*")
 	if err != nil {
 		return nil, 0, nil, storageError()
@@ -26,14 +26,14 @@ func spool(ctx context.Context, body io.Reader) (*os.File, int64, func(), error)
 	size, err := io.Copy(f, io.LimitReader(&contextReader{
 		ctx:    ctx,
 		reader: body,
-	}, MaxUploadBytes+1))
+	}, maxBytes+1))
 	if err != nil || ctx.Err() != nil {
 		cleanup()
 		return nil, 0, nil, storageError()
 	}
-	if size > MaxUploadBytes {
+	if size > maxBytes {
 		cleanup()
-		return nil, 0, nil, ErrUploadTooLarge
+		return nil, 0, nil, uploadTooLarge(maxBytes)
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		cleanup()

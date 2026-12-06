@@ -2,11 +2,15 @@
 
 package providers
 
-import "fluxvault/server-go/internal/fault"
+import (
+	"fmt"
 
-var (
-	// ErrStorageFailure 表示远端存储请求失败或实例配置无效
-	ErrStorageFailure = fault.New("storage_failure", "远端存储请求失败或实例配置无效")
-	// ErrUploadTooLarge 表示SDK 代理上传单文件上限为 8 MiB
-	ErrUploadTooLarge = fault.New("payload_too_large", "SDK 代理上传单文件上限为 8 MiB")
+	"fluxvault/server-go/internal/fault"
 )
+
+// ErrStorageFailure 表示远端存储请求失败或实例配置无效
+var ErrStorageFailure = fault.New("storage_failure", "远端存储请求失败或实例配置无效")
+
+func uploadTooLarge(maxBytes int64) error {
+	return fault.New("payload_too_large", fmt.Sprintf("此存储实例单文件上限为 %d MiB", maxBytes>>20))
+}

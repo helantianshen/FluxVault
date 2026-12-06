@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	maxCachedBody   = 8 << 20   // 每份正文最多 8 MiB，与代理上传上限一致
+	maxCachedBody   = 8 << 20   // 每份缓存正文最多 8 MiB
 	maxCacheBytes   = 32 << 20  // 每个进程最多缓存 32 MiB 正文
 	maxCacheEntries = 256       // 条目数同时有界，防止空文件与主机名占用无限元数据
 	cacheTTL        = time.Hour // 内部副本有效一小时，客户端始终 no-store

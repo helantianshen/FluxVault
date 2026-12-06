@@ -6,6 +6,7 @@ package config
 import (
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -13,12 +14,17 @@ import (
 )
 
 const (
-	keyMode          = "mode"           // 运行模式，mock 为演示，d1 为持久化
+	keyMode          = "mode"           // 运行模式，mock、d1 或 sqlite
 	keyPublicAddress = "public_address" // 公开 API 的监听 IP 和端口，mock 限回环
 	keyAdminAddress  = "admin_address"  // 管理 API 的监听 IP 和独立端口，mock 限回环
 	keyAdminUsername = "admin_username" // 管理员登录名
 	keyAllowedOrigin = "allowed_origin" // 允许跨域访问管理台的来源
 	keyJWTHours      = "jwt_hours"      // JWT 有效期，单位为小时，必须大于 0 且不超过 24
+)
+
+const (
+	DefaultUploadMiB = 8
+	MaxUploadMiB     = 2000
 )
 
 // Config 保存校验后的 Native 运行配置和进程认证材料
@@ -34,12 +40,20 @@ type Config struct {
 	D1AccountID   string
 	D1DatabaseID  string
 	D1APIToken    string
+	SQLitePath    string
+	UploadMiB     int
 }
 
 // Validate 校验监听 IP 与端口、凭据和有效期；仅 mock 限制回环地址
 func (c Config) Validate() error {
-	if c.Mode != "mock" && c.Mode != "d1" {
+	if c.Mode != "mock" && c.Mode != "d1" && c.Mode != "sqlite" {
 		return ErrUnsupportedMode
+	}
+	if c.Mode == "sqlite" && !filepath.IsAbs(c.SQLitePath) {
+		return ErrSQLitePath
+	}
+	if c.UploadMiB < 1 || c.UploadMiB > MaxUploadMiB {
+		return ErrUploadSize
 	}
 	for _, address := range []string{
 		c.PublicAddress,
@@ -74,6 +88,7 @@ func Load(path string) (Config, error) {
 	v.SetDefault(keyAdminUsername, "admin")
 	v.SetDefault(keyAllowedOrigin, "http://127.0.0.1:5173")
 	v.SetDefault(keyJWTHours, 12)
+	v.SetDefault("max_upload_mib", DefaultUploadMiB)
 	if path != "" {
 		v.SetConfigFile(path)
 		if err := v.ReadInConfig(); err != nil {
@@ -90,13 +105,30 @@ func Load(path string) (Config, error) {
 		D1AccountID:   v.GetString("d1.account_id"),
 		D1DatabaseID:  v.GetString("d1.database_id"),
 		D1APIToken:    credential(v, "d1.api_token", "CLOUDFLARE_API_TOKEN"),
+		SQLitePath:    v.GetString("sqlite.path"),
 		AllowedOrigin: v.GetString(keyAllowedOrigin),
 		JWTTTL:        time.Duration(v.GetInt(keyJWTHours)) * time.Hour,
+	}
+	var err error
+	c.UploadMiB, err = strconv.Atoi(v.GetString("max_upload_mib"))
+	if err != nil {
+		return Config{}, ErrUploadSize
 	}
 	if c.Mode == "mock" {
 		c.AdminPassword = os.Getenv("FLUXVAULT_MOCK_ADMIN_PASSWORD")
 	}
 	return c, c.Validate()
+}
+
+func (c Config) UploadBytes() int64 {
+	if c.Mode == "mock" {
+		return DefaultUploadMiB << 20
+	}
+	return int64(c.UploadMiB) << 20
+}
+
+func (c Config) TransferTimeout() time.Duration {
+	return max(2*time.Minute, time.Duration(c.UploadBytes()>>20)*2*time.Second)
 }
 
 // 环境变量优先于本地私密配置，避免把凭据写进可提交示例

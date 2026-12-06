@@ -317,19 +317,19 @@ export interface components {
         };
         System: {
             /** @enum {string} */
-            mode: "mock" | "d1";
+            mode: "mock" | "d1" | "sqlite";
             /** @enum {string} */
             backend: "go" | "worker-ts";
             version: string;
-            /** @constant */
-            max_file_bytes: 8388608;
+            /** @description API 单文件上限（字节），存储实例可有更低的限制 */
+            max_file_bytes: number;
             /**
-             * @description mock 总量限制；d1 模式为 null，实际容量由 Provider 决定
+             * @description mock 总量限制；持久化模式为 null，实际容量由 Provider 决定
              * @enum {integer|null}
              */
             max_total_bytes: 33554432 | null;
             /** @enum {string} */
-            database: "memory" | "d1";
+            database: "memory" | "d1" | "sqlite";
             real_providers: boolean;
         };
         Instance: {

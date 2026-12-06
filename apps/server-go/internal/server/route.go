@@ -19,11 +19,12 @@ import (
 
 // Handlers 汇集各模块已完成注入的协议处理对象
 type Handlers struct {
-	Auth      *auth.Handler
-	Files     *file.Handler
-	Instances *storage.Handler
-	Keys      *identity.Handler
-	Mode      string
+	Auth        *auth.Handler
+	Files       *file.Handler
+	Instances   *storage.Handler
+	Keys        *identity.Handler
+	Mode        string
+	UploadBytes int64
 }
 
 // Routes 保存独立的管理员和公开 API，避免两种认证链交叉注册
@@ -32,7 +33,7 @@ type Routes struct{ Public, Admin http.Handler }
 // NewRoutes 一次构造两套监听入口，认证顺序在路由组处明确
 func NewRoutes(h Handlers, authentication *middleware.Auth, allowedOrigin string) Routes {
 	public := router(allowedOrigin)
-	public.GET("/healthz", health(h.Mode))
+	public.GET("/healthz", health(h.Mode, h.UploadBytes))
 	public.GET("/s/:code", shortLink("/content"))
 	public.GET("/p/:code", shortLink("/preview/detail"))
 	public.GET("/i/:code", h.Files.ShareImage)
@@ -47,10 +48,10 @@ func NewRoutes(h Handlers, authentication *middleware.Auth, allowedOrigin string
 	api.DELETE("/files/:id", h.Files.Delete)
 
 	admin := router(allowedOrigin)
-	admin.GET("/healthz", health(h.Mode))
+	admin.GET("/healthz", health(h.Mode, h.UploadBytes))
 	admin.POST("/admin/v1/auth/login", h.Auth.Login)
 	management := admin.Group("/admin/v1", authentication.Console)
-	management.GET("/system", system(h.Mode))
+	management.GET("/system", system(h.Mode, h.UploadBytes))
 	management.GET("/auth/me", h.Auth.Me)
 	fileRoutes(management, h.Files)
 	management.GET("/instances", h.Instances.List)

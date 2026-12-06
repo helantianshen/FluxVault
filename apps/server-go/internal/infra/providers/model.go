@@ -8,8 +8,8 @@ import (
 	"os"
 )
 
-// MaxUploadBytes 限制代理上传暂存的字节数，超限不访问 Provider
-const MaxUploadBytes int64 = 8 << 20 // SDK 代理上传上限，单位为字节，超过时不访问 Provider
+// The cloud Bot API can only retrieve documents up to 20 MiB.
+const telegramCloudMaxBytes int64 = 20 << 20
 
 // SecretResolver 按名称读取运行配置，找不到时返回 false
 type SecretResolver func(string) (string, bool)
@@ -29,6 +29,7 @@ type adapter interface {
 }
 
 type binding struct {
-	adapter adapter
-	target  string
+	adapter  adapter
+	target   string
+	maxBytes int64
 }

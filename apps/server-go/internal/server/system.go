@@ -2,26 +2,34 @@
 
 package server
 
-import "github.com/gin-gonic/gin"
+import (
+	"strconv"
 
-func system(mode string) gin.HandlerFunc {
-	if mode != "d1" {
-		mode = "mock"
+	"fluxvault/server-go/internal/infra/memory"
+
+	"github.com/gin-gonic/gin"
+)
+
+func system(mode string, uploadBytes int64) gin.HandlerFunc {
+	real := mode == "d1" || mode == "sqlite"
+	database := mode
+	var total any
+	if !real {
+		mode, database = "mock", "memory"
+		uploadBytes, total = memory.MaxFileBytes, memory.MaxTotalBytes
 	}
 	return func(c *gin.Context) {
-		database := "memory"
-		var total any = 33554432
-		real := mode == "d1"
-		if real {
-			database = "d1"
-			total = nil
-		}
-		c.JSON(200, gin.H{"mode": mode, "backend": "go", "version": "0.1.0", "max_file_bytes": 8388608, "max_total_bytes": total, "database": database, "real_providers": real})
+		c.JSON(200, gin.H{"mode": mode, "backend": "go", "version": "0.1.0", "max_file_bytes": uploadBytes, "max_total_bytes": total, "database": database, "real_providers": real})
 	}
 }
-func health(mode string) gin.HandlerFunc {
+func health(mode string, uploadBytes int64) gin.HandlerFunc {
 	if mode == "" {
 		mode = "mock"
 	}
-	return func(c *gin.Context) { c.JSON(200, gin.H{"status": "ok", "mode": mode, "backend": "go"}) }
+	return func(c *gin.Context) {
+		if uploadBytes > 0 {
+			c.Header("X-FluxVault-Max-Upload-Bytes", strconv.FormatInt(uploadBytes, 10))
+		}
+		c.JSON(200, gin.H{"status": "ok", "mode": mode, "backend": "go"})
+	}
 }

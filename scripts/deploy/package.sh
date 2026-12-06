@@ -27,11 +27,12 @@ done
     cd "$root/apps/server-go"
     CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=readonly -trimpath -o "$work/fluxvault-api.exe" ./cmd/server
     cp config.d1.example.yaml "$work/"
+    cp config.sqlite.example.yaml "$work/"
     cp config.example.yaml "$work/"
 )
 cp "$root/docs/specs/windows-deployment.md" "$work/Windows.md"
 cp -R "$root/database/migrations" "$work/migrations"
 (
     cd "$work"
-    python3 -m zipfile -c "$output/fluxvault-windows-amd64.zip" fluxvault-api.exe config.d1.example.yaml config.example.yaml panel migrations Windows.md
+    python3 -m zipfile -c "$output/fluxvault-windows-amd64.zip" fluxvault-api.exe config.d1.example.yaml config.sqlite.example.yaml config.example.yaml panel migrations Windows.md
 )

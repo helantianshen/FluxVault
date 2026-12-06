@@ -73,4 +73,4 @@ jobs:
         run: >
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/fluxvault-release/*.tar.gz "$RUNNER_TEMP"/fluxvault-release/*.zip
           --verify-tag --generate-notes
-          --notes "Linux amd64 and arm64, plus Windows x64 (API executable and web panel). Before installing or upgrading the API, apply the D1 migrations, including 0003_console_users.sql. Read the README for installation and update instructions."
+          --notes "Linux amd64 and arm64, plus Windows x64 (API executable and web panel). SQLite initializes automatically. D1 deployments require the migrations to be applied first. Read the README for installation and update instructions."

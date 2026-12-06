@@ -1,4 +1,4 @@
-// 持久化组装：D1 元数据、单管理员初始化与真实对象适配器
+// 持久化组装：元数据、管理员初始化与真实对象适配器
 
 package app
 
@@ -20,14 +20,28 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Persistent 只连接已迁移的数据库，不自动执行 DDL 或写入演示数据
-func Persistent(c config.Config) (server.Routes, func() error, error) {
-	files, instances, keys, administrators, err := d1.NewRepositories(c.D1AccountID, c.D1DatabaseID, c.D1APIToken)
+// Persistent migrates SQLite locally and connects to an already migrated D1 database.
+func Persistent(c config.Config) (routes server.Routes, cleanup func() error, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var files file.Repository
+	var instances storage.Repository
+	var keys identity.Repository
+	var administrators auth.Repository
+	closeDB := func() error { return nil }
+	if c.Mode == "sqlite" {
+		files, instances, keys, administrators, closeDB, err = d1.NewSQLiteRepositories(ctx, c.SQLitePath)
+	} else {
+		files, instances, keys, administrators, err = d1.NewRepositories(c.D1AccountID, c.D1DatabaseID, c.D1APIToken)
+	}
 	if err != nil {
 		return server.Routes{}, nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	defer func() {
+		if err != nil {
+			_ = closeDB()
+		}
+	}()
 	a, err := administrators.FindAdministrator(ctx)
 	if errors.Is(err, fault.ErrNotFound) {
 		if len(c.AdminPassword) < 12 || len(c.AdminPassword) > 72 {
@@ -48,6 +62,10 @@ func Persistent(c config.Config) (server.Routes, func() error, error) {
 	}
 	instanceService := storage.NewService(instances)
 	keyService := identity.NewService(keys)
-	handlers := server.Handlers{Mode: "d1", Auth: auth.NewHandler(admin), Files: file.NewHandler(file.NewService(files, instanceService, SDKObjects()), true), Instances: storage.NewHandler(instanceService), Keys: identity.NewHandler(keyService)}
-	return server.NewRoutes(handlers, middleware.NewAuth(admin, keyService), c.AllowedOrigin), func() error { return nil }, nil
+	handlers := server.Handlers{
+		Mode: c.Mode, UploadBytes: c.UploadBytes(), Auth: auth.NewHandler(admin),
+		Files:     file.NewHandler(file.NewService(files, instanceService, SDKObjects(c)), true),
+		Instances: storage.NewHandler(instanceService), Keys: identity.NewHandler(keyService),
+	}
+	return server.NewRoutes(handlers, middleware.NewAuth(admin, keyService), c.AllowedOrigin), closeDB, nil
 }

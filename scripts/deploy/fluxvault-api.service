@@ -10,6 +10,8 @@ Group=fluxvault
 ExecStart=/opt/fluxvault/fluxvault-api -config /etc/fluxvault/api.json
 Environment=GIN_MODE=release
 EnvironmentFile=-/etc/fluxvault/providers.env
+StateDirectory=fluxvault
+StateDirectoryMode=0700
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

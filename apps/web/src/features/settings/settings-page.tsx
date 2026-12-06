@@ -55,7 +55,13 @@ export function SettingsPage() {
               <dt>当前模式</dt>
               <dd>
                 <span className="badge neutral">
-                  {query.data.mode === "d1" ? "D1 持久化" : "Mock 演示"}
+                  {
+                    {
+                      d1: "D1 持久化",
+                      sqlite: "SQLite 持久化",
+                      mock: "Mock 演示",
+                    }[query.data.mode]
+                  }
                 </span>
               </dd>
             </div>
@@ -71,13 +77,17 @@ export function SettingsPage() {
             <div>
               <dt>数据库</dt>
               <dd>
-                {query.data.database === "d1"
-                  ? "Cloudflare D1"
-                  : "进程内模拟数据"}
+                {
+                  {
+                    d1: "Cloudflare D1",
+                    sqlite: "本地 SQLite",
+                    memory: "进程内模拟数据",
+                  }[query.data.database]
+                }
                 <small>
-                  {query.data.database === "d1"
-                    ? "元数据已持久化，文件正文由存储实例管理"
-                    : "尚未连接 Cloudflare D1，重启后清空"}
+                  {query.data.database === "memory"
+                    ? "数据在后端重启后清空"
+                    : "元数据已持久化，文件正文由存储实例管理"}
                 </small>
               </dd>
             </div>
@@ -94,7 +104,7 @@ export function SettingsPage() {
                 {formatBytes(query.data.max_file_bytes)} / 文件
                 <small>
                   {query.data.max_total_bytes === null
-                    ? "应用不限制总量，实际容量由存储 Provider 决定"
+                    ? "具体存储实例可能有更低的单文件上限"
                     : `对象存储总量 ${formatBytes(query.data.max_total_bytes)}，不代表真实 Provider 限制`}
                 </small>
               </dd>

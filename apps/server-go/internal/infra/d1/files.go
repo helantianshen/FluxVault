@@ -13,7 +13,7 @@ import (
 )
 
 type fileRepository struct {
-	*client
+	executor
 }
 
 type fileRow struct {
@@ -50,14 +50,14 @@ func (r *fileRepository) CreateFile(ctx context.Context, f file.File) error {
 		owner = nil
 		kind = "system"
 	}
-	data, err := query[fileRow](ctx, r.client, `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_user_id,owner_kind,visibility,state,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) AND (? IS NULL OR EXISTS(SELECT 1 FROM console_users WHERE id=? AND deleted_at IS NULL)) ON CONFLICT(id) DO NOTHING RETURNING `+fileColumns, f.ID, f.Name, strings.ToLower(f.Name), f.ContentType, f.Size, f.InstanceID, owner, user, kind, f.Visibility, f.State, timestamp(f.CreatedAt), timestamp(f.UpdatedAt), f.InstanceID, f.Visibility, user, user)
+	data, err := query[fileRow](ctx, r.executor, `INSERT INTO files(id,name,name_search,content_type,size,instance_id,owner_key_id,owner_user_id,owner_kind,visibility,state,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? FROM storage_instances WHERE id=? AND enabled=1 AND (? <> 'private' OR (private_supported=1 AND provider <> 'github')) AND (? IS NULL OR EXISTS(SELECT 1 FROM console_users WHERE id=? AND deleted_at IS NULL)) ON CONFLICT(id) DO NOTHING RETURNING `+fileColumns, f.ID, f.Name, strings.ToLower(f.Name), f.ContentType, f.Size, f.InstanceID, owner, user, kind, f.Visibility, f.State, timestamp(f.CreatedAt), timestamp(f.UpdatedAt), f.InstanceID, f.Visibility, user, user)
 	if err != nil {
 		return err
 	}
 	if len(data) > 0 {
 		return nil
 	}
-	i, err := (&instanceRepository{r.client}).FindInstance(ctx, f.InstanceID)
+	i, err := (&instanceRepository{r.executor}).FindInstance(ctx, f.InstanceID)
 	if err != nil {
 		return err
 	}
@@ -69,7 +69,7 @@ func (r *fileRepository) CreateFile(ctx context.Context, f file.File) error {
 
 // FindFile 按标识读取元数据和内部定位
 func (r *fileRepository) FindFile(ctx context.Context, id string) (file.File, error) {
-	data, err := query[fileRow](ctx, r.client, "SELECT "+fileColumns+" FROM files WHERE id=?", id)
+	data, err := query[fileRow](ctx, r.executor, "SELECT "+fileColumns+" FROM files WHERE id=?", id)
 	if err != nil {
 		return file.File{}, err
 	}
@@ -132,7 +132,7 @@ func (r *fileRepository) CompleteFile(ctx context.Context, id string, loc storag
 	return r.transition(ctx, id, file.ErrNotPending, `UPDATE files SET locator_json=?,size=?,state='ready',last_error='',updated_at=? WHERE id=? AND state='pending' RETURNING `+fileColumns, string(encoded), size, now(), id)
 }
 func (r *fileRepository) transition(ctx context.Context, id string, conflict error, sql string, params ...any) (file.File, error) {
-	data, err := query[fileRow](ctx, r.client, sql, params...)
+	data, err := query[fileRow](ctx, r.executor, sql, params...)
 	if err != nil {
 		return file.File{}, err
 	}
@@ -147,7 +147,7 @@ func (r *fileRepository) transition(ctx context.Context, id string, conflict err
 
 // RecordFailure 仅保存错误代码，不改变并发状态转换的结果
 func (r *fileRepository) RecordFailure(ctx context.Context, id, code string) error {
-	data, err := query[fileRow](ctx, r.client, "UPDATE files SET last_error=?,updated_at=? WHERE id=? RETURNING "+fileColumns, code, now(), id)
+	data, err := query[fileRow](ctx, r.executor, "UPDATE files SET last_error=?,updated_at=? WHERE id=? RETURNING "+fileColumns, code, now(), id)
 	if err != nil {
 		return err
 	}
@@ -164,7 +164,7 @@ func (r *fileRepository) BeginDelete(ctx context.Context, id string) (file.File,
 
 // RemoveFile 只移除 deleting 记录，已不存在时保持幂等
 func (r *fileRepository) RemoveFile(ctx context.Context, id string) error {
-	data, err := query[fileRow](ctx, r.client, "DELETE FROM files WHERE id=? AND state='deleting' RETURNING "+fileColumns, id)
+	data, err := query[fileRow](ctx, r.executor, "DELETE FROM files WHERE id=? AND state='deleting' RETURNING "+fileColumns, id)
 	if err != nil {
 		return err
 	}

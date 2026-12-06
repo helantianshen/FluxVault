@@ -9,7 +9,7 @@ import (
 	"fluxvault/server-go/internal/modules/storage"
 )
 
-type instanceRepository struct{ *client }
+type instanceRepository struct{ executor }
 type instanceRow struct {
 	storage.Instance
 	Enabled, PrivateSupported int
@@ -31,7 +31,7 @@ func bit(v bool) int {
 
 // ListInstances 返回按标识排序的实例
 func (r *instanceRepository) ListInstances(ctx context.Context) ([]storage.Instance, error) {
-	data, err := query[instanceRow](ctx, r.client, "SELECT "+instanceColumns+" FROM storage_instances ORDER BY id")
+	data, err := query[instanceRow](ctx, r.executor, "SELECT "+instanceColumns+" FROM storage_instances ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func (r *instanceRepository) ListInstances(ctx context.Context) ([]storage.Insta
 
 // FindInstance 按标识读取配置，不返回 Secret 原文
 func (r *instanceRepository) FindInstance(ctx context.Context, id string) (storage.Instance, error) {
-	data, err := query[instanceRow](ctx, r.client, "SELECT "+instanceColumns+" FROM storage_instances WHERE id=?", id)
+	data, err := query[instanceRow](ctx, r.executor, "SELECT "+instanceColumns+" FROM storage_instances WHERE id=?", id)
 	if err != nil {
 		return storage.Instance{}, err
 	}
@@ -56,7 +56,7 @@ func (r *instanceRepository) FindInstance(ctx context.Context, id string) (stora
 
 // CreateInstance 只插入新实例，不覆盖已有配置
 func (r *instanceRepository) CreateInstance(ctx context.Context, i storage.Instance) error {
-	data, err := query[instanceRow](ctx, r.client, "INSERT INTO storage_instances(id,name,provider,secret_ref,private_supported,enabled,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING "+instanceColumns, i.ID, i.Name, i.Provider, i.SecretRef, bit(i.PrivateSupported), bit(i.Enabled), timestamp(i.CreatedAt))
+	data, err := query[instanceRow](ctx, r.executor, "INSERT INTO storage_instances(id,name,provider,secret_ref,private_supported,enabled,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING "+instanceColumns, i.ID, i.Name, i.Provider, i.SecretRef, bit(i.PrivateSupported), bit(i.Enabled), timestamp(i.CreatedAt))
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func (r *instanceRepository) UpdateInstance(ctx context.Context, id string, name
 	if enabled != nil {
 		e = bit(*enabled)
 	}
-	data, err := query[instanceRow](ctx, r.client, "UPDATE storage_instances SET name=COALESCE(?,name),enabled=COALESCE(?,enabled) WHERE id=? RETURNING "+instanceColumns, n, e, id)
+	data, err := query[instanceRow](ctx, r.executor, "UPDATE storage_instances SET name=COALESCE(?,name),enabled=COALESCE(?,enabled) WHERE id=? RETURNING "+instanceColumns, n, e, id)
 	if err != nil {
 		return storage.Instance{}, err
 	}
@@ -87,7 +87,7 @@ func (r *instanceRepository) UpdateInstance(ctx context.Context, id string, name
 
 // RemoveInstance 在单条语句中检查引用，外键同时阻止并发产生悬空文件
 func (r *instanceRepository) RemoveInstance(ctx context.Context, id string) error {
-	data, err := query[instanceRow](ctx, r.client, "DELETE FROM storage_instances WHERE id=? AND NOT EXISTS(SELECT 1 FROM files WHERE instance_id=?) RETURNING "+instanceColumns, id, id)
+	data, err := query[instanceRow](ctx, r.executor, "DELETE FROM storage_instances WHERE id=? AND NOT EXISTS(SELECT 1 FROM files WHERE instance_id=?) RETURNING "+instanceColumns, id, id)
 	if err != nil {
 		return err
 	}

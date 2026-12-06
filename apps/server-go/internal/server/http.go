@@ -37,14 +37,14 @@ func recovery() gin.HandlerFunc {
 }
 
 // NewServers 为公开和管理入口设置相同的超时与请求头上限
-func NewServers(routes Routes) []*http.Server {
+func NewServers(routes Routes, transferTimeout time.Duration) []*http.Server {
 	servers := make([]*http.Server, 0, 2)
 	for _, handler := range []http.Handler{routes.Public, routes.Admin} {
 		servers = append(servers, &http.Server{
 			Handler:           handler,
 			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       2 * time.Minute,
-			WriteTimeout:      2 * time.Minute,
+			ReadTimeout:       transferTimeout,
+			WriteTimeout:      2*transferTimeout + 30*time.Second,
 			IdleTimeout:       60 * time.Second,
 			MaxHeaderBytes:    16384,
 		})

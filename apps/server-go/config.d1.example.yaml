@@ -6,6 +6,7 @@ admin_username: admin # 空数据库首次初始化时的管理员用户名
 admin_password: "" # 首次初始化密码，12 至 72 字节；已有管理员时不会覆盖
 jwt_secret: "" # 至少 32 字节的随机签名密钥，重启保持不变
 jwt_hours: 12 # 管理员 Token 有效小时数，范围 1 至 24
+max_upload_mib: 8 # Go API 单文件上限，范围 1 至 2000 MiB
 
 d1:
   account_id: "" # Cloudflare Account ID，32 位十六进制

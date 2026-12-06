@@ -1,6 +1,6 @@
 // D1 HTTP 传输：参数化查询、有限响应读取及安全错误转换
 
-// Package d1 实现 Cloudflare D1 持久化仓储，不向业务层暴露 SQL 或访问令牌
+// Package d1 实现 D1 和 SQLite 共用的 SQL 持久化仓储
 package d1
 
 import (
@@ -32,17 +32,26 @@ type result struct {
 	Results json.RawMessage `json:"results"`
 }
 
+type executor interface {
+	execute(context.Context, ...statement) ([]result, error)
+}
+
 // NewRepositories 校验账户与数据库标识，使用同一客户端组装各模块仓储
 func NewRepositories(account, database, token string) (file.Repository, storage.Repository, identity.Repository, auth.Repository, error) {
 	if !regexp.MustCompile(`^[a-fA-F0-9]{32}$`).MatchString(account) || !regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$`).MatchString(database) || token == "" {
 		return nil, nil, nil, nil, failure()
 	}
 	c := &client{endpoint: "https://api.cloudflare.com/client/v4/accounts/" + account + "/d1/database/" + database + "/query", token: token, http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	return &fileRepository{c}, &instanceRepository{c}, &keyRepository{c}, &adminRepository{c}, nil
+	files, instances, keys, administrators := repositories(c)
+	return files, instances, keys, administrators, nil
+}
+
+func repositories(c executor) (file.Repository, storage.Repository, identity.Repository, auth.Repository) {
+	return &fileRepository{c}, &instanceRepository{c}, &keyRepository{c}, &adminRepository{c}
 }
 
 func failure() error {
-	return fault.New("metadata_failure", "数据库暂时不可用，请检查 D1 配置与迁移")
+	return fault.New("metadata_failure", "数据库暂时不可用，请检查数据库配置与迁移")
 }
 
 // execute 不重试写入；任何网络或 SQL 错误均只返回安全信息
@@ -93,7 +102,7 @@ func (c *client) execute(ctx context.Context, statements ...statement) ([]result
 	return envelope.Result, nil
 }
 
-func query[T any](ctx context.Context, c *client, sql string, params ...any) ([]T, error) {
+func query[T any](ctx context.Context, c executor, sql string, params ...any) ([]T, error) {
 	results, err := c.execute(ctx, statement{sql, params})
 	if err != nil {
 		return nil, err
