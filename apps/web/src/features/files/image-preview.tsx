@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Maximize2, RotateCw } from "lucide-react";
 import type { ApiClient } from "../../api/client";
 import { ApiError } from "../../api/client";
@@ -54,7 +54,9 @@ export function ImagePreview({
         }}
         title={file.name}
         description={
-          original ? "正在查看原图" : "当前为缩略预览，可切换查看原图"
+          original
+            ? "正在查看原图 · 滚轮缩放，按住拖动，双击重置"
+            : "当前为缩略预览 · 滚轮缩放，按住拖动，双击重置"
         }
         className="image-lightbox-dialog"
       >
@@ -106,6 +108,15 @@ function PreviewContent({
   const [url, setURL] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const dragStart = useRef<{
+    x: number;
+    y: number;
+    ox: number;
+    oy: number;
+  } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -156,11 +167,74 @@ function PreviewContent({
             </p>
           )}
           {url && (
-            <div className="image-preview-frame">
+            <div
+              className={`image-preview-frame ${enlarged ? "image-lightbox-stage" : ""} ${dragging ? "is-dragging" : ""}`}
+              onWheel={(event) => {
+                if (!enlarged || !loaded) return;
+                event.preventDefault();
+                const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
+                setScale((prev) =>
+                  Math.min(
+                    8,
+                    Math.max(0.5, Number((prev * factor).toFixed(3))),
+                  ),
+                );
+              }}
+              onPointerDown={(event) => {
+                if (!enlarged || !loaded || event.button !== 0) return;
+                event.preventDefault();
+                event.currentTarget.setPointerCapture(event.pointerId);
+                setDragging(true);
+                dragStart.current = {
+                  x: event.clientX,
+                  y: event.clientY,
+                  ox: offset.x,
+                  oy: offset.y,
+                };
+              }}
+              onPointerMove={(event) => {
+                const start = dragStart.current;
+                if (!start) return;
+                setOffset({
+                  x: start.ox + (event.clientX - start.x),
+                  y: start.oy + (event.clientY - start.y),
+                });
+              }}
+              onPointerUp={(event) => {
+                if (dragStart.current) {
+                  dragStart.current = null;
+                  setDragging(false);
+                  if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                    event.currentTarget.releasePointerCapture(event.pointerId);
+                  }
+                }
+              }}
+              onPointerCancel={() => {
+                dragStart.current = null;
+                setDragging(false);
+              }}
+              onDoubleClick={() => {
+                if (!enlarged || !loaded) return;
+                if (scale !== 1 || offset.x !== 0 || offset.y !== 0) {
+                  setScale(1);
+                  setOffset({ x: 0, y: 0 });
+                } else {
+                  setScale(2);
+                }
+              }}
+            >
               <img
                 src={url}
                 alt={file.name}
                 hidden={!loaded}
+                draggable={false}
+                style={
+                  enlarged
+                    ? {
+                        transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+                      }
+                    : undefined
+                }
                 className={
                   !enlarged && loaded && onEnlarge ? "is-clickable" : ""
                 }
@@ -170,6 +244,23 @@ function PreviewContent({
                 onLoad={() => setLoaded(true)}
                 onError={() => setError("图片无法解码，请重试或下载查看")}
               />
+              {enlarged && loaded && (
+                <div className="image-zoom-toolbar">
+                  <span>{Math.round(scale * 100)}%</span>
+                  {(scale !== 1 || offset.x !== 0 || offset.y !== 0) && (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setScale(1);
+                        setOffset({ x: 0, y: 0 });
+                      }}
+                    >
+                      重置
+                    </button>
+                  )}
+                </div>
+              )}
               {!enlarged && loaded && onEnlarge && (
                 <button
                   type="button"

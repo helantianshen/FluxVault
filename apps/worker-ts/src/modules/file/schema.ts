@@ -32,6 +32,7 @@ export const fileFilterSchema = z.strictObject({
     .default(0),
 });
 export const moveFileSchema = z.strictObject({
+  name: z.string().optional(),
   folder_id: z.string().uuid().nullable().optional(),
   visibility: z.enum(["private", "public"]).optional(),
 });
@@ -45,4 +46,14 @@ export const createFolderSchema = z.strictObject({
 export const updateFolderSchema = z.strictObject({
   name: z.string().optional(),
   parent_id: z.string().uuid().nullable().optional(),
+});
+export const createShareSchema = z.strictObject({
+  title: z.string().max(200).optional(),
+  file_ids: z.array(z.string().uuid()).min(1).max(50),
+  expires_at: z.string().datetime().nullable().optional(),
+});
+export const updateShareSchema = z.strictObject({
+  title: z.string().min(1).max(200).optional(),
+  expires_at: z.string().datetime().nullable().optional(),
+  revoked: z.boolean().optional(),
 });

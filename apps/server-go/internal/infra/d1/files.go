@@ -10,6 +10,7 @@ import (
 	"fluxvault/server-go/internal/modules/file"
 	"fluxvault/server-go/internal/modules/storage"
 	"strings"
+	"time"
 )
 
 type fileRepository struct {
@@ -188,10 +189,14 @@ func (r *fileRepository) RemoveFile(ctx context.Context, id string) error {
 	return file.ErrNotDeleting
 }
 
-// UpdateFile 更新文件所属文件夹或可见性
-func (r *fileRepository) UpdateFile(ctx context.Context, id string, setFolder bool, folderID *string, visibility *string) (file.File, error) {
+// UpdateFile 更新文件名称、所属文件夹或可见性
+func (r *fileRepository) UpdateFile(ctx context.Context, id string, name *string, setFolder bool, folderID *string, visibility *string) (file.File, error) {
 	sets := []string{"updated_at=?"}
 	params := []any{now()}
+	if name != nil {
+		sets = append(sets, "name=?")
+		params = append(params, *name)
+	}
 	if setFolder {
 		sets = append(sets, "folder_id=?")
 		params = append(params, folderID)
@@ -318,6 +323,157 @@ func (r *fileRepository) DeleteFolder(ctx context.Context, id string) error {
 		return err
 	}
 	if len(data) == 0 {
+		return fault.NotFound()
+	}
+	return nil
+}
+
+type shareRow struct {
+	ID          string
+	Code        string
+	Title       string
+	FileIDsJSON string
+	OwnerID     string
+	ExpiresAt   *time.Time
+	RevokedAt   *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+const shareColumns = `id AS ID,code AS Code,title AS Title,file_ids_json AS FileIDsJSON,COALESCE('user:' || owner_user_id,'system') AS OwnerID,expires_at AS ExpiresAt,revoked_at AS RevokedAt,created_at AS CreatedAt,updated_at AS UpdatedAt`
+
+func decodeShare(row shareRow) (file.Share, error) {
+	var ids []string
+	if err := json.Unmarshal([]byte(row.FileIDsJSON), &ids); err != nil {
+		return file.Share{}, failure()
+	}
+	return file.Share{
+		ID:        row.ID,
+		Code:      row.Code,
+		Title:     row.Title,
+		FileIDs:   ids,
+		OwnerID:   row.OwnerID,
+		ExpiresAt: row.ExpiresAt,
+		RevokedAt: row.RevokedAt,
+		CreatedAt: row.CreatedAt,
+		UpdatedAt: row.UpdatedAt,
+	}, nil
+}
+
+// ListShares 按权限范围列出分享记录
+func (r *fileRepository) ListShares(ctx context.Context, ownerID string) ([]file.Share, error) {
+	clauses := []string{"1=1"}
+	params := []any{}
+	if ownerID != "" {
+		if id, ok := strings.CutPrefix(ownerID, "user:"); ok {
+			clauses = append(clauses, "owner_user_id=?")
+			params = append(params, id)
+		} else {
+			clauses = append(clauses, "owner_user_id IS NULL")
+		}
+	}
+	rows, err := query[shareRow](ctx, r.executor, "SELECT "+shareColumns+" FROM shares WHERE "+strings.Join(clauses, " AND ")+" ORDER BY created_at DESC, id DESC", params...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]file.Share, 0, len(rows))
+	for _, row := range rows {
+		item, err := decodeShare(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// FindShare 按 ID 查找分享记录
+func (r *fileRepository) FindShare(ctx context.Context, id string) (file.Share, error) {
+	rows, err := query[shareRow](ctx, r.executor, "SELECT "+shareColumns+" FROM shares WHERE id=?", id)
+	if err != nil {
+		return file.Share{}, err
+	}
+	if len(rows) == 0 {
+		return file.Share{}, fault.NotFound()
+	}
+	return decodeShare(rows[0])
+}
+
+// FindShareByCode 按短码查找分享记录
+func (r *fileRepository) FindShareByCode(ctx context.Context, code string) (file.Share, error) {
+	rows, err := query[shareRow](ctx, r.executor, "SELECT "+shareColumns+" FROM shares WHERE code=?", code)
+	if err != nil {
+		return file.Share{}, err
+	}
+	if len(rows) == 0 {
+		return file.Share{}, fault.NotFound()
+	}
+	return decodeShare(rows[0])
+}
+
+// CreateShare 写入新的分享记录
+func (r *fileRepository) CreateShare(ctx context.Context, share file.Share) error {
+	idsJSON, err := json.Marshal(share.FileIDs)
+	if err != nil {
+		return failure()
+	}
+	var ownerUser any
+	if id, ok := strings.CutPrefix(share.OwnerID, "user:"); ok {
+		ownerUser = id
+	}
+	var exp any
+	if share.ExpiresAt != nil {
+		exp = share.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	_, err = r.execute(ctx, statement{
+		"INSERT INTO shares(id,code,title,file_ids_json,owner_user_id,expires_at,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+		[]any{share.ID, share.Code, share.Title, string(idsJSON), ownerUser, exp, nil, share.CreatedAt.UTC().Format(time.RFC3339Nano), share.UpdatedAt.UTC().Format(time.RFC3339Nano)},
+	})
+	return err
+}
+
+// UpdateShare 更新分享标题、有效期或停止状态
+func (r *fileRepository) UpdateShare(ctx context.Context, id string, title *string, setExpires bool, expiresAt *time.Time, revoked *bool) (file.Share, error) {
+	sets := []string{"updated_at=?"}
+	params := []any{now()}
+	if title != nil {
+		sets = append(sets, "title=?")
+		params = append(params, *title)
+	}
+	if setExpires {
+		sets = append(sets, "expires_at=?")
+		if expiresAt != nil {
+			params = append(params, expiresAt.UTC().Format(time.RFC3339Nano))
+		} else {
+			params = append(params, nil)
+		}
+	}
+	if revoked != nil {
+		sets = append(sets, "revoked_at=?")
+		if *revoked {
+			params = append(params, now())
+		} else {
+			params = append(params, nil)
+		}
+	}
+	params = append(params, id)
+	rows, err := query[shareRow](ctx, r.executor, "UPDATE shares SET "+strings.Join(sets, ",")+" WHERE id=? RETURNING "+shareColumns, params...)
+	if err != nil {
+		return file.Share{}, err
+	}
+	if len(rows) == 0 {
+		return file.Share{}, fault.NotFound()
+	}
+	return decodeShare(rows[0])
+}
+
+// DeleteShare 删除分享记录
+func (r *fileRepository) DeleteShare(ctx context.Context, id string) error {
+	rows, err := query[shareRow](ctx, r.executor, "DELETE FROM shares WHERE id=? RETURNING "+shareColumns, id)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
 		return fault.NotFound()
 	}
 	return nil

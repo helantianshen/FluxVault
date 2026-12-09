@@ -1,6 +1,39 @@
 import { Api, InputFile } from "grammy/web";
+import type { UploadMeta } from "../../modules/storage/repo";
 import type { Adapter, Fetch, TelegramConfig } from "./model";
 import { getBody, storageError } from "./stream";
+
+function formatTelegramSize(size: number) {
+  if (size < 1024) return `${size} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let value = size / 1024;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index++;
+  }
+  return `${value.toFixed(1)} ${units[index]}`;
+}
+
+function formatCstTime(iso: string) {
+  const ms = Date.parse(iso);
+  const target = new Date(
+    (Number.isFinite(ms) ? ms : Date.now()) + 8 * 3600 * 1000,
+  );
+  return target.toISOString().slice(0, 19).replace("T", " ");
+}
+
+function buildTelegramCaption(
+  id: string,
+  size: number,
+  meta?: UploadMeta,
+): string {
+  const url = meta?.shareURL || `/api/v1/files/${id}/content`;
+  const created = formatCstTime(meta?.createdAt ?? new Date().toISOString());
+  const name = meta?.name || id;
+  const text = `url：${url}\n创建日期：${created}\n大小：${formatTelegramSize(size)}\n文件名称：${name}`;
+  return text.length > 1024 ? text.slice(0, 1024) : text;
+}
 
 export class TelegramAdapter implements Adapter {
   private client: Api;
@@ -13,11 +46,16 @@ export class TelegramAdapter implements Adapter {
       timeoutSeconds: 120,
     });
   }
-  async upload(id: string, body: Uint8Array<ArrayBuffer>) {
+  async upload(id: string, body: Uint8Array<ArrayBuffer>, meta?: UploadMeta) {
+    const caption = buildTelegramCaption(id, body.byteLength, meta);
     const result = await this.client.sendDocument(
       this.config.chat_id,
       new InputFile(body, id),
-      { disable_content_type_detection: true, disable_notification: true },
+      {
+        disable_content_type_detection: true,
+        disable_notification: true,
+        caption,
+      },
     );
     if (!result.document?.file_id) throw storageError();
     return result.document.file_id;

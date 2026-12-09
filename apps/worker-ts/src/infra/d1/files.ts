@@ -159,6 +159,10 @@ export function filesRepository(db: Database): FileRepository {
     async updateFile(id, patch) {
       const sets = ["updated_at=?"];
       const params: (string | number | null)[] = [new Date().toISOString()];
+      if (patch.name !== undefined) {
+        sets.push("name=?");
+        params.push(patch.name);
+      }
       if (patch.setFolder) {
         sets.push("folder_id=?");
         params.push(patch.folderID ?? null);
@@ -268,6 +272,169 @@ export function filesRepository(db: Database): FileRepository {
       }
       const rows = await db.query<Folder>(
         `DELETE FROM folders WHERE id=? RETURNING ${folderColumns}`,
+        id,
+      );
+      if (!rows[0]) throw notFound();
+    },
+    async listShares(ownerID) {
+      const clauses = ["1=1"];
+      const params: (string | number | null)[] = [];
+      if (ownerID) {
+        if (ownerID.startsWith("user:")) {
+          clauses.push("owner_user_id=?");
+          params.push(ownerID.slice(5));
+        } else {
+          clauses.push("owner_user_id IS NULL");
+        }
+      }
+      const rows = await db.query<{
+        id: string;
+        code: string;
+        title: string;
+        file_ids_json: string;
+        owner_id: string;
+        expires_at: string | null;
+        revoked_at: string | null;
+        created_at: string;
+        updated_at: string;
+      }>(
+        `SELECT id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,expires_at,revoked_at,created_at,updated_at FROM shares WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC`,
+        ...params,
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        code: r.code,
+        title: r.title,
+        fileIDs: JSON.parse(r.file_ids_json) as string[],
+        ownerID: r.owner_id,
+        expiresAt: r.expires_at,
+        revokedAt: r.revoked_at,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+    },
+    async findShare(id) {
+      const rows = await db.query<{
+        id: string;
+        code: string;
+        title: string;
+        file_ids_json: string;
+        owner_id: string;
+        expires_at: string | null;
+        revoked_at: string | null;
+        created_at: string;
+        updated_at: string;
+      }>(
+        `SELECT id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,expires_at,revoked_at,created_at,updated_at FROM shares WHERE id=?`,
+        id,
+      );
+      const r = rows[0];
+      if (!r) throw notFound();
+      return {
+        id: r.id,
+        code: r.code,
+        title: r.title,
+        fileIDs: JSON.parse(r.file_ids_json) as string[],
+        ownerID: r.owner_id,
+        expiresAt: r.expires_at,
+        revokedAt: r.revoked_at,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      };
+    },
+    async findShareByCode(code) {
+      const rows = await db.query<{
+        id: string;
+        code: string;
+        title: string;
+        file_ids_json: string;
+        owner_id: string;
+        expires_at: string | null;
+        revoked_at: string | null;
+        created_at: string;
+        updated_at: string;
+      }>(
+        `SELECT id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,expires_at,revoked_at,created_at,updated_at FROM shares WHERE code=?`,
+        code,
+      );
+      const r = rows[0];
+      if (!r) throw notFound();
+      return {
+        id: r.id,
+        code: r.code,
+        title: r.title,
+        fileIDs: JSON.parse(r.file_ids_json) as string[],
+        ownerID: r.owner_id,
+        expiresAt: r.expires_at,
+        revokedAt: r.revoked_at,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      };
+    },
+    async createShare(share) {
+      const ownerUserID = share.ownerID.startsWith("user:")
+        ? share.ownerID.slice(5)
+        : null;
+      await db.query(
+        `INSERT INTO shares(id,code,title,file_ids_json,owner_user_id,expires_at,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+        share.id,
+        share.code,
+        share.title,
+        JSON.stringify(share.fileIDs),
+        ownerUserID,
+        share.expiresAt,
+        share.revokedAt,
+        share.createdAt,
+        share.updatedAt,
+      );
+    },
+    async updateShare(id, patch) {
+      const sets = ["updated_at=?"];
+      const params: (string | number | null)[] = [new Date().toISOString()];
+      if (patch.title !== undefined) {
+        sets.push("title=?");
+        params.push(patch.title);
+      }
+      if (patch.setExpires) {
+        sets.push("expires_at=?");
+        params.push(patch.expiresAt ?? null);
+      }
+      if (patch.revoked !== undefined) {
+        sets.push("revoked_at=?");
+        params.push(patch.revoked ? new Date().toISOString() : null);
+      }
+      params.push(id);
+      const rows = await db.query<{
+        id: string;
+        code: string;
+        title: string;
+        file_ids_json: string;
+        owner_id: string;
+        expires_at: string | null;
+        revoked_at: string | null;
+        created_at: string;
+        updated_at: string;
+      }>(
+        `UPDATE shares SET ${sets.join(",")} WHERE id=? RETURNING id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,expires_at,revoked_at,created_at,updated_at`,
+        ...params,
+      );
+      const r = rows[0];
+      if (!r) throw notFound();
+      return {
+        id: r.id,
+        code: r.code,
+        title: r.title,
+        fileIDs: JSON.parse(r.file_ids_json) as string[],
+        ownerID: r.owner_id,
+        expiresAt: r.expires_at,
+        revokedAt: r.revoked_at,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      };
+    },
+    async deleteShare(id) {
+      const rows = await db.query<{ id: string }>(
+        `DELETE FROM shares WHERE id=? RETURNING id`,
         id,
       );
       if (!rows[0]) throw notFound();

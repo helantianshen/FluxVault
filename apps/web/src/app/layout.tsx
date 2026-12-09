@@ -16,12 +16,22 @@ import {
   X,
   UsersRound,
   Server,
+  Sun,
+  Moon,
+  Monitor,
+  Share2,
 } from "lucide-react";
+import { useTheme, type ThemeMode } from "../lib/theme";
 import { useAuth } from "../features/auth/auth";
 import { useConsoleUser } from "../features/auth/use-console-user";
 const FilesPage = lazy(() =>
   import("../features/files/files-page").then((module) => ({
     default: module.FilesPage,
+  })),
+);
+const SharesPage = lazy(() =>
+  import("../features/shares/shares-page").then((module) => ({
+    default: module.SharesPage,
   })),
 );
 const InstancesPage = lazy(() =>
@@ -53,6 +63,7 @@ const UsersPage = lazy(() =>
 );
 const navigation = [
   { path: "/files", title: "文件", icon: Files },
+  { path: "/shares", title: "分享管理", icon: Share2 },
   { path: "/instances", title: "存储实例", icon: Database },
   { path: "/keys", title: "API Key", icon: KeyRound },
   { path: "/users", title: "用户管理", icon: UsersRound },
@@ -98,6 +109,7 @@ export function Layout() {
     };
   }, [menu, narrow]);
   const { logout, connectedNodes } = useAuth();
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const location = useLocation();
   const reduced = useReducedMotion();
   const title =
@@ -219,10 +231,37 @@ export function Layout() {
             <ChevronRight />
             <span>{title}</span>
           </div>
-          <span className="prototype-label">
-            <FlaskConical />
-            {environment}
-          </span>
+          <div className="topbar-right">
+            <div className="theme-switcher" role="group" aria-label="外观主题">
+              {(
+                [
+                  { value: "light", label: "亮色", icon: Sun },
+                  { value: "dark", label: "深色", icon: Moon },
+                  { value: "system", label: "跟随系统", icon: Monitor },
+                ] as const satisfies ReadonlyArray<{
+                  value: ThemeMode;
+                  label: string;
+                  icon: typeof Sun;
+                }>
+              ).map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={themeMode === value ? "is-active" : undefined}
+                  aria-pressed={themeMode === value}
+                  onClick={() => setThemeMode(value)}
+                  title={label}
+                >
+                  <Icon />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+            <span className="prototype-label">
+              <FlaskConical />
+              {environment}
+            </span>
+          </div>
         </header>
         <main id="workspace" tabIndex={-1} inert={narrow && menu}>
           <AnimatePresence mode="wait" initial={false}>
@@ -239,6 +278,7 @@ export function Layout() {
               <Suspense fallback={<LoadingState />}>
                 <Routes location={location}>
                   <Route path="/files" element={<FilesPage />} />
+                  <Route path="/shares" element={<SharesPage />} />
                   <Route
                     path="/instances"
                     element={

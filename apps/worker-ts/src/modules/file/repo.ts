@@ -1,4 +1,4 @@
-import type { FileFilter, FilePage, Folder, VaultFile } from "./model";
+import type { FileFilter, FilePage, Folder, Share, VaultFile } from "./model";
 import type { Locator } from "../storage/model";
 export interface FileRepository {
   createFile(file: VaultFile): Promise<void>;
@@ -11,6 +11,7 @@ export interface FileRepository {
   updateFile(
     id: string,
     patch: {
+      name?: string;
       setFolder?: boolean;
       folderID?: string | null;
       visibility?: "private" | "public";
@@ -24,4 +25,18 @@ export interface FileRepository {
     patch: { name?: string; setParent?: boolean; parentID?: string | null },
   ): Promise<Folder>;
   deleteFolder(id: string): Promise<void>;
+  listShares(ownerID?: string): Promise<Share[]>;
+  findShare(id: string): Promise<Share>;
+  findShareByCode(code: string): Promise<Share>;
+  createShare(share: Share): Promise<void>;
+  updateShare(
+    id: string,
+    patch: {
+      title?: string;
+      setExpires?: boolean;
+      expiresAt?: string | null;
+      revoked?: boolean;
+    },
+  ): Promise<Share>;
+  deleteShare(id: string): Promise<void>;
 }

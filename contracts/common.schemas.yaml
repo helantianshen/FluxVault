@@ -91,6 +91,66 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Folder"
+    Share:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - code
+        - title
+        - file_ids
+        - file_count
+        - owner_id
+        - status
+        - expires_at
+        - revoked_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 4
+        title:
+          type: string
+        file_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        file_count:
+          type: integer
+          minimum: 0
+        owner_id:
+          type: string
+        status:
+          type: string
+          enum:
+            - active
+            - expired
+            - revoked
+        expires_at:
+          anyOf:
+            - *a1
+            - type: "null"
+        revoked_at:
+          anyOf:
+            - *a1
+            - type: "null"
+        created_at: *a1
+        updated_at: *a1
+    ShareList:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Share"
     Instance:
       type: object
       additionalProperties: false

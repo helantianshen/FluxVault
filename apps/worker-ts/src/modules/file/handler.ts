@@ -2,15 +2,17 @@ import type { ImagePreviewer } from "./model";
 import type { Files } from "./service";
 import { Hono, type MiddlewareHandler } from "hono";
 import type { HTTPEnv } from "../../httpx/types";
-import { fileDTO, folderDTO } from "./dto";
+import { fileDTO, folderDTO, shareDTO } from "./dto";
 import { json, query } from "../../httpx/validation";
 import {
   createFolderSchema,
+  createShareSchema,
   downloadQuery,
   fileFilterSchema,
   folderFilterSchema,
   moveFileSchema,
   updateFolderSchema,
+  updateShareSchema,
   uploadQuery,
 } from "./schema";
 import { Fault } from "../../fault";
@@ -172,6 +174,7 @@ export function fileRoutes(
       instanceID: input.instance_id,
       visibility: input.visibility,
       contentType,
+      baseURL: new URL(c.req.url).origin,
       folderID:
         input.folder_id && input.folder_id !== "root" ? input.folder_id : null,
       body,
@@ -191,6 +194,7 @@ export function fileRoutes(
       c.get("principal"),
       c.req.param("id"),
       {
+        name: body.name,
         setFolder: "folder_id" in body,
         folderID: body.folder_id ?? null,
         visibility: body.visibility,
@@ -227,6 +231,37 @@ export function fileRoutes(
   });
   app.delete("/folders/:id", required, async (c) => {
     await files.deleteFolder(c.get("principal"), c.req.param("id"));
+    return c.body(null, 204);
+  });
+  app.get("/shares", required, async (c) => {
+    const items = await files.listShares(c.get("principal"));
+    return c.json({ items: items.map(shareDTO) });
+  });
+  app.post("/shares", required, async (c) => {
+    const body = await json(c, createShareSchema);
+    const share = await files.createShare(c.get("principal"), {
+      title: body.title,
+      fileIDs: body.file_ids,
+      expiresAt: body.expires_at ?? null,
+    });
+    return c.json(shareDTO(share), 201);
+  });
+  app.patch("/shares/:id", required, async (c) => {
+    const body = await json(c, updateShareSchema);
+    const share = await files.updateShare(
+      c.get("principal"),
+      c.req.param("id"),
+      {
+        title: body.title,
+        setExpires: "expires_at" in body,
+        expiresAt: body.expires_at ?? null,
+        revoked: body.revoked,
+      },
+    );
+    return c.json(shareDTO(share));
+  });
+  app.delete("/shares/:id", required, async (c) => {
+    await files.deleteShare(c.get("principal"), c.req.param("id"));
     return c.body(null, 204);
   });
   return app;

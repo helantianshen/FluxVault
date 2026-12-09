@@ -1,6 +1,7 @@
 import type { components } from "./schema";
 export type VaultFile = components["schemas"]["File"];
 export type Folder = components["schemas"]["Folder"];
+export type Share = components["schemas"]["Share"];
 export type Instance = components["schemas"]["Instance"];
 export type APIKey = components["schemas"]["APIKey"];
 export type FilePage = components["schemas"]["FilePage"];

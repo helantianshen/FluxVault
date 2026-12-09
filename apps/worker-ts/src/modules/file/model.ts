@@ -24,6 +24,24 @@ export interface Folder {
   createdAt: string;
   updatedAt: string;
 }
+export type ShareStatus = "active" | "expired" | "revoked";
+export interface Share {
+  id: string;
+  code: string;
+  title: string;
+  fileIDs: string[];
+  ownerID: string;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export function shareStatus(share: Share, now = new Date()): ShareStatus {
+  if (share.revokedAt) return "revoked";
+  if (share.expiresAt && now.getTime() >= Date.parse(share.expiresAt))
+    return "expired";
+  return "active";
+}
 export interface FileFilter {
   q: string;
   state?: FileState;
@@ -46,6 +64,7 @@ export interface Upload {
   instanceID: string;
   visibility: Visibility;
   contentType: string;
+  baseURL?: string;
   folderID?: string | null;
   body: ReadableStream<Uint8Array>;
 }

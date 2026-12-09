@@ -22,8 +22,14 @@ export interface TelegramConfig {
   bot_token: string;
   chat_id: string;
 }
+import type { UploadMeta } from "../../modules/storage/repo";
+
 export interface Adapter {
-  upload(id: string, body: Uint8Array<ArrayBuffer>): Promise<string>;
+  upload(
+    id: string,
+    body: Uint8Array<ArrayBuffer>,
+    meta?: UploadMeta,
+  ): Promise<string>;
   download(key: string): Promise<ReadableStream<Uint8Array>>;
   delete(key: string): Promise<void>;
 }

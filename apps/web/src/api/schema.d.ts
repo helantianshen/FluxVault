@@ -100,7 +100,7 @@ export interface paths {
         delete: operations["adminDeleteFile"];
         options?: never;
         head?: never;
-        /** 更新文件所在文件夹或可见性 */
+        /** 更新文件名称、所在文件夹或可见性 */
         patch: operations["adminUpdateFile"];
         trace?: never;
     };
@@ -138,6 +138,42 @@ export interface paths {
         head?: never;
         /** 重命名或移动文件夹 */
         patch: operations["adminUpdateFolder"];
+        trace?: never;
+    };
+    "/admin/v1/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出分享链接 */
+        get: operations["adminListShares"];
+        put?: never;
+        /** 创建分享链接并可选设置有效期 */
+        post: operations["adminCreateShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/shares/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除分享记录 */
+        delete: operations["adminDeleteShare"];
+        options?: never;
+        head?: never;
+        /** 修改分享有效期或停止/恢复分享 */
+        patch: operations["adminUpdateShare"];
         trace?: never;
     };
     "/admin/v1/files/{id}/content": {
@@ -388,6 +424,26 @@ export interface components {
         };
         FolderList: {
             items: components["schemas"]["Folder"][];
+        };
+        Share: {
+            /** Format: uuid */
+            id: string;
+            code: string;
+            title: string;
+            file_ids: string[];
+            file_count: number;
+            owner_id: string;
+            /** @enum {string} */
+            status: "active" | "expired" | "revoked";
+            expires_at: string | null;
+            revoked_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ShareList: {
+            items: components["schemas"]["Share"][];
         };
         LoginInput: {
             username: string;
@@ -743,6 +799,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    name?: string;
                     folder_id?: string | null;
                     /** @enum {string} */
                     visibility?: "private" | "public";
@@ -862,6 +919,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Folder"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminListShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 分享列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminCreateShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    title?: string;
+                    file_ids: string[];
+                    expires_at?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 创建成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Share"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminDeleteShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 稳定资源 ID。 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminUpdateShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 稳定资源 ID。 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    title?: string;
+                    expires_at?: string | null;
+                    revoked?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 更新成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Share"];
                 };
             };
             default: components["responses"]["Error"];

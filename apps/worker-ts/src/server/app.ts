@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { imageShare } from "./image-share";
+import { galleryShare, imageShare, shareClosedResponse } from "./image-share";
+import { shareStatus } from "../modules/file/model";
 import { cors } from "hono/cors";
 import { ZodError } from "zod";
 import { Fault, notFound } from "../fault";
@@ -71,24 +72,57 @@ export function createApp(s: Services) {
   app.get("/healthz", (c) =>
     c.json({ status: "ok", mode: s.mode ?? "mock", backend: "worker-ts" }),
   );
-  app.get("/:kind{s|p|i}/:code", (c) => {
-    const code = c.req.param("code");
-    if (!/^[A-Za-z0-9_-]{21}[AQgw]$/.test(code)) throw notFound();
+  function decodeShortCode(code: string) {
+    if (!/^[A-Za-z0-9_-]{21}[AQgw]$/.test(code)) return null;
     const hex = Array.from(
       atob(code.replaceAll("-", "+").replaceAll("_", "/") + "=="),
       (byte) => byte.charCodeAt(0).toString(16).padStart(2, "0"),
     ).join("");
-    const id = [
+    return [
       hex.slice(0, 8),
       hex.slice(8, 12),
       hex.slice(12, 16),
       hex.slice(16, 20),
       hex.slice(20),
     ].join("-");
+  }
+  app.get("/:kind{s|p|i}/:code", (c) => {
+    const id = decodeShortCode(c.req.param("code"));
+    if (!id) throw notFound();
     const kind = c.req.param("kind");
     if (kind === "i") return imageShare(s.files, id);
     const suffix = kind === "s" ? "content" : "preview/detail";
     return c.redirect(`/api/v1/files/${id}/${suffix}`, 307);
+  });
+  app.get("/g/:codes", async (c) => {
+    const param = c.req.param("codes");
+    if (!/[.,]/.test(param) && !decodeShortCode(param)) {
+      const share = await s.files.getPublicShareByCode(param);
+      const st = shareStatus(share);
+      if (st === "revoked") {
+        return shareClosedResponse(
+          "分享已停止",
+          "该分享链接已被创建者停止访问。",
+        );
+      }
+      if (st === "expired") {
+        return shareClosedResponse("分享已过期", "该分享链接已超过有效期。");
+      }
+      const expiresLabel = share.expiresAt
+        ? `有效期至 ${new Date(share.expiresAt).toLocaleString("zh-CN", { hour12: false })}`
+        : "永久有效";
+      return galleryShare(s.files, share.fileIDs, {
+        title: share.title,
+        expiresLabel,
+      });
+    }
+    const parts = param.split(/[.,]/).filter(Boolean);
+    if (!parts.length || parts.length > 50) throw notFound();
+    const ids = parts
+      .map(decodeShortCode)
+      .filter((id): id is string => id !== null);
+    if (!ids.length) throw notFound();
+    return galleryShare(s.files, ids);
   });
   app.route("/admin/v1", adminRoutes(s, auth.consoleSession));
   app.route(

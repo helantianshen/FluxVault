@@ -10,11 +10,18 @@ export interface InstanceRepository {
   removeInstance(id: string): Promise<void>;
 }
 
+export interface UploadMeta {
+  name: string;
+  shareURL: string;
+  createdAt: string;
+}
+
 export interface ObjectStore {
   upload(
     instance: Instance,
     id: string,
     body: ReadableStream<Uint8Array>,
+    meta?: UploadMeta,
   ): Promise<{ locator: Locator; size: number }>;
   download(
     instance: Instance,

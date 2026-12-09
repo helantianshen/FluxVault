@@ -6,6 +6,7 @@ export function createMemoryStore() {
   const state: MemoryState = {
     files: new Map(),
     folders: new Map(),
+    shares: new Map(),
     instances: new Map(),
     keys: new Map(),
   };

@@ -1,4 +1,4 @@
-import type { ObjectStore } from "../../modules/storage/repo";
+import type { ObjectStore, UploadMeta } from "../../modules/storage/repo";
 import type { Instance, Locator } from "../../modules/storage/model";
 import { Fault } from "../../fault";
 import {
@@ -74,12 +74,13 @@ export class ProviderObjects implements ObjectStore {
     instance: Instance,
     id: string,
     body: ReadableStream<Uint8Array>,
+    meta?: UploadMeta,
   ) {
     try {
       objectID.parse(id);
       const { adapter, target } = await this.resolve(instance);
       const bytes = await readUpload(body);
-      const key = await adapter.upload(id, bytes);
+      const key = await adapter.upload(id, bytes, meta);
       if (!key) throw storageError();
       return {
         locator: {

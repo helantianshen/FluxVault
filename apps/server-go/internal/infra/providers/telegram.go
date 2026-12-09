@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -14,6 +15,9 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"fluxvault/server-go/internal/modules/storage"
 
 	"github.com/go-telegram/bot"
 )
@@ -41,6 +45,50 @@ func newTelegram(c TelegramConfig, client *http.Client) (*telegramAdapter, error
 	return &telegramAdapter{client: b, http: client, config: c, baseURL: base}, err
 }
 
+func formatTelegramSize(size int64) string {
+	const unit = 1024
+	if size < unit {
+		return fmt.Sprintf("%d B", size)
+	}
+	units := []string{"KiB", "MiB", "GiB", "TiB"}
+	div, exp := float64(unit), 0
+	for n := float64(size) / unit; n >= unit && exp < len(units)-1; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %s", float64(size)/div, units[exp])
+}
+
+func buildTelegramCaption(ctx context.Context, id string, size int64) string {
+	info, ok := storage.UploadInfoFromContext(ctx)
+	name := id
+	url := "/api/v1/files/" + id + "/content"
+	created := time.Now().UTC()
+	if ok {
+		if info.Name != "" {
+			name = info.Name
+		}
+		if info.ShareURL != "" {
+			url = info.ShareURL
+		}
+		if !info.CreatedAt.IsZero() {
+			created = info.CreatedAt
+		}
+	}
+	cst := time.FixedZone("CST", 8*3600)
+	caption := fmt.Sprintf("url：%s\n创建日期：%s\n大小：%s\n文件名称：%s",
+		url,
+		created.In(cst).Format("2006-01-02 15:04:05"),
+		formatTelegramSize(size),
+		name,
+	)
+	if len([]rune(caption)) > 1024 {
+		runes := []rune(caption)
+		caption = string(runes[:1024])
+	}
+	return caption
+}
+
 // upload 将文件作为静默文档发送到目标 chat，保存可用于取回的 file_id
 func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, size int64) (string, error) {
 	// Only multipart headers and the closing boundary are buffered.
@@ -50,6 +98,7 @@ func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, 
 		"chat_id":                        a.config.ChatID,
 		"disable_content_type_detection": "true",
 		"disable_notification":           "true",
+		"caption":                        buildTelegramCaption(ctx, id, size),
 	} {
 		if err := w.WriteField(name, value); err != nil {
 			return "", err

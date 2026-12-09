@@ -6,7 +6,7 @@ import {
   validateFolderName,
   validateName,
 } from "./policy";
-import type { FileFilter, Folder, VaultFile } from "./model";
+import type { FileFilter, Folder, Share, VaultFile } from "./model";
 import type { Principal } from "../identity/model";
 import { hasScope, owner } from "../identity/policy";
 import { acceptUpload, metadataOnlyDelete } from "../storage/policy";
@@ -53,9 +53,36 @@ export class Files {
     };
     // 上传前保存记录，使远端失败仍有可定位的文件 ID
     await this.fileRepo.createFile(file);
+    let sharePath = `/api/v1/files/${file.id}/content`;
+    if (
+      [
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "image/bmp",
+      ].includes(file.contentType)
+    ) {
+      const hex = file.id.replaceAll("-", "");
+      if (/^[0-9a-f]{32}$/i.test(hex)) {
+        const bytes = new Uint8Array(16);
+        for (let i = 0; i < 16; i++)
+          bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+        const code = btoa(String.fromCharCode(...bytes))
+          .replaceAll("+", "-")
+          .replaceAll("/", "_")
+          .replaceAll("=", "");
+        sharePath = `/i/${code}`;
+      }
+    }
+    const base = (input.baseURL ?? "").replace(/\/+$/, "");
     let result;
     try {
-      result = await this.objectStore.upload(instance, file.id, input.body);
+      result = await this.objectStore.upload(instance, file.id, input.body, {
+        name: file.name,
+        shareURL: base + sharePath,
+        createdAt: file.createdAt,
+      });
     } catch (error) {
       const code = error instanceof Fault ? error.code : "storage_failure";
       await this.fileRepo.recordFailure(file.id, code).catch(() => {});
@@ -203,6 +230,7 @@ export class Files {
     p: Principal,
     id: string,
     patch: {
+      name?: string;
       setFolder?: boolean;
       folderID?: string | null;
       visibility?: "private" | "public";
@@ -210,13 +238,104 @@ export class Files {
   ) {
     const file = await this.fileRepo.findFile(id);
     if (!canRead(file, p) && !canDelete(file, p)) throw notFound();
-    if (patch.visibility !== undefined) {
+    const nextPatch = { ...patch };
+    if (nextPatch.name !== undefined) {
+      const trimmed = nextPatch.name.trim();
+      validateName(trimmed);
+      nextPatch.name = trimmed;
+    }
+    if (nextPatch.visibility !== undefined) {
       const instance = await this.instances.get(file.instanceID);
-      acceptUpload(instance, patch.visibility);
+      acceptUpload(instance, nextPatch.visibility);
     }
-    if (patch.setFolder && patch.folderID) {
-      await this.getFolder(p, patch.folderID);
+    if (nextPatch.setFolder && nextPatch.folderID) {
+      await this.getFolder(p, nextPatch.folderID);
     }
-    return this.fileRepo.updateFile(id, patch);
+    return this.fileRepo.updateFile(id, nextPatch);
+  }
+  async listShares(p: Principal) {
+    return this.fileRepo.listShares(p.admin ? undefined : owner(p));
+  }
+  async createShare(
+    p: Principal,
+    input: { title?: string; fileIDs: string[]; expiresAt?: string | null },
+  ) {
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    let firstName = "";
+    for (const id of input.fileIDs) {
+      if (seen.has(id)) continue;
+      const file = await this.fileRepo.findFile(id);
+      if (!canRead(file, p) && !canDelete(file, p)) throw notFound();
+      if (file.state !== "ready" || file.visibility !== "public") {
+        throw new Fault("invalid_request", "仅已就绪的公开文件可创建分享链接");
+      }
+      if (!firstName) firstName = file.name;
+      seen.add(id);
+      unique.push(id);
+    }
+    if (!unique.length || unique.length > 50) {
+      throw new Fault("invalid_request", "请选择 1 至 50 个文件进行分享");
+    }
+    const cleanTitle = (
+      input.title?.trim() ||
+      (unique.length === 1
+        ? firstName
+        : `${firstName} 等 ${unique.length} 个文件`)
+    ).slice(0, 200);
+    const bytes = crypto.getRandomValues(new Uint8Array(7));
+    const code = btoa(String.fromCharCode(...bytes))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replace(/=+$/, "");
+    const now = new Date().toISOString();
+    const share: Share = {
+      id: crypto.randomUUID(),
+      code,
+      title: cleanTitle,
+      fileIDs: unique,
+      ownerID: owner(p),
+      expiresAt: input.expiresAt
+        ? new Date(input.expiresAt).toISOString()
+        : null,
+      revokedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.fileRepo.createShare(share);
+    return share;
+  }
+  async getPublicShareByCode(code: string) {
+    return this.fileRepo.findShareByCode(code);
+  }
+  async updateShare(
+    p: Principal,
+    id: string,
+    patch: {
+      title?: string;
+      setExpires?: boolean;
+      expiresAt?: string | null;
+      revoked?: boolean;
+    },
+  ) {
+    const existing = await this.fileRepo.findShare(id);
+    if (!p.admin && existing.ownerID !== owner(p)) throw notFound();
+    const nextPatch = { ...patch };
+    if (nextPatch.title !== undefined) {
+      const trimmed = nextPatch.title.trim();
+      if (!trimmed || trimmed.length > 200) {
+        throw new Fault("invalid_request", "分享名称长度必须为 1 至 200 字符");
+      }
+      nextPatch.title = trimmed;
+    }
+    if (nextPatch.setExpires && nextPatch.expiresAt) {
+      nextPatch.expiresAt = new Date(nextPatch.expiresAt).toISOString();
+    }
+    return this.fileRepo.updateShare(id, nextPatch);
+  }
+  async deleteShare(p: Principal, id: string) {
+    const existing = await this.fileRepo.findShare(id);
+    if (!p.admin && existing.ownerID !== owner(p)) throw notFound();
+    await this.fileRepo.deleteShare(id);
   }
 }

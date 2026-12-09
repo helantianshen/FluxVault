@@ -17,6 +17,14 @@ import {
   Folder as FolderIcon,
   Pencil,
   Trash2,
+  Download,
+  Share2,
+  Eye,
+  Check,
+  Copy,
+  Scissors,
+  ClipboardPaste,
+  FolderInput,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "../../components/ui/button";
@@ -37,8 +45,29 @@ import { FileThumbnail } from "./file-thumbnail";
 import { ProviderLabel } from "../instances/instance-presentation";
 import { UploadDialog } from "./upload-dialog";
 import { CreateFolderDialog, EditFolderDialog } from "./folder-dialogs";
+import { RenameFileDialog, MoveFilesDialog } from "./file-action-dialogs";
+import { CreateShareDialog } from "../shares/share-dialogs";
 import { errorMessage, formatBytes, formatTime } from "../../lib/utils";
-import type { Folder } from "../../api/types";
+import type { Folder, VaultFile } from "../../api/types";
+
+type ContextMenuPayload =
+  | { kind: "file" }
+  | { kind: "folder"; folder: MultiFolderItem }
+  | { kind: "blank" };
+
+type ContextMenuState = ContextMenuPayload & { x: number; y: number };
+
+type ClipboardState =
+  | { mode: "copy" | "cut"; kind: "files"; items: MultiFileItem[] }
+  | { mode: "cut"; kind: "folder"; folder: MultiFolderItem };
+
+function buildCopyName(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot > 0 && dot < name.length - 1) {
+    return `${name.slice(0, dot)} - 副本${name.slice(dot)}`;
+  }
+  return `${name} - 副本`;
+}
 
 const fileViews = [
   { value: "list", label: "列表" },
@@ -74,6 +103,13 @@ export function FilesPage() {
   const [visibility, setVisibility] = useState("");
   const [offset, setOffset] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [anchorKey, setAnchorKey] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [batchDeleting, setBatchDeleting] = useState<MultiFileItem[] | null>(
+    null,
+  );
+  const [batchDeleteBusy, setBatchDeleteBusy] = useState(false);
   const [detailClosed, setDetailClosed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -81,6 +117,13 @@ export function FilesPage() {
   const [editingFolder, setEditingFolder] = useState<MultiFolderItem | null>(
     null,
   );
+  const [renamingFile, setRenamingFile] = useState<MultiFileItem | null>(null);
+  const [movingFiles, setMovingFiles] = useState<MultiFileItem[] | null>(null);
+  const [sharingFiles, setSharingFiles] = useState<MultiFileItem[] | null>(
+    null,
+  );
+  const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
+  const [pasting, setPasting] = useState(false);
   const [deletingFolder, setDeletingFolder] = useState<MultiFolderItem | null>(
     null,
   );
@@ -137,15 +180,352 @@ export function FilesPage() {
     setOffset((current) => Math.min(current, lastOffset));
   }, [total, result.isSuccess, result.isFetching]);
 
-  const selected: MultiFileItem | undefined =
-    result.data?.items.find((item) => item.key === selectedKey) ??
-    (!detailClosed ? result.data?.items[0] : undefined);
+  const visibleItems = result.data?.items ?? [];
+  const selectedItems = visibleItems.filter((item) =>
+    selectedKeys.includes(item.key),
+  );
 
-  const choose = (item: MultiFileItem) => {
+  const selected: MultiFileItem | undefined =
+    visibleItems.find((item) => item.key === selectedKey) ??
+    selectedItems[0] ??
+    (!detailClosed ? visibleItems[0] : undefined);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu]);
+
+  const handleSelectItem = (
+    item: MultiFileItem,
+    event?: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean },
+  ) => {
+    if (event?.shiftKey && anchorKey) {
+      const a = visibleItems.findIndex((x) => x.key === anchorKey);
+      const b = visibleItems.findIndex((x) => x.key === item.key);
+      if (a !== -1 && b !== -1) {
+        const [start, end] = a <= b ? [a, b] : [b, a];
+        const range = visibleItems.slice(start, end + 1).map((x) => x.key);
+        setSelectedKeys(range);
+        setSelectedKey(item.key);
+        setDetailClosed(false);
+        return;
+      }
+    }
+    if (event?.ctrlKey || event?.metaKey) {
+      setSelectedKeys((prev) =>
+        prev.includes(item.key)
+          ? prev.filter((k) => k !== item.key)
+          : [...prev, item.key],
+      );
+      setAnchorKey(item.key);
+      setSelectedKey(item.key);
+      setDetailClosed(false);
+      return;
+    }
+    setSelectedKeys([item.key]);
+    setAnchorKey(item.key);
     setSelectedKey(item.key);
     setDetailClosed(false);
     if (mobile) setMobileOpen(true);
   };
+
+  const toggleItemChecked = (item: MultiFileItem) => {
+    setSelectedKeys((prev) =>
+      prev.includes(item.key)
+        ? prev.filter((k) => k !== item.key)
+        : [...prev, item.key],
+    );
+    setAnchorKey(item.key);
+    setSelectedKey(item.key);
+  };
+
+  const openMenuAt = (
+    clientX: number,
+    clientY: number,
+    next: ContextMenuPayload,
+  ) => {
+    const x = Math.min(clientX, Math.max(8, window.innerWidth - 230));
+    const y = Math.min(clientY, Math.max(8, window.innerHeight - 320));
+    setContextMenu({ ...next, x, y });
+  };
+
+  function batchCopyShareLinks(items: MultiFileItem[]) {
+    if (items.length === 0) return;
+    setSharingFiles(items);
+  }
+
+  async function batchDownloadFiles(items: MultiFileItem[]) {
+    const readyItems = items.filter((item) => item.file.state === "ready");
+    if (readyItems.length === 0) {
+      toast.error("所选文件当前不可下载");
+      return;
+    }
+    let count = 0;
+    for (const item of readyItems) {
+      try {
+        const blob = await item.client.download(item.file.id);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = item.file.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        count++;
+      } catch (cause) {
+        toast.error(`${item.file.name} 下载失败：${errorMessage(cause)}`);
+      }
+    }
+    if (count > 0) {
+      toast.success(
+        count > 1
+          ? `已开始下载 ${count} 个文件`
+          : `开始下载 ${readyItems[0].file.name}`,
+      );
+    }
+  }
+
+  async function batchSetVisibility(
+    items: MultiFileItem[],
+    next: "public" | "private",
+  ) {
+    let updated = 0;
+    for (const item of items) {
+      if (item.file.visibility === next) continue;
+      try {
+        await item.client.json(`/files/${item.file.id}`, "PATCH", {
+          visibility: next,
+        });
+        updated++;
+      } catch (cause) {
+        toast.error(`${item.file.name}：${errorMessage(cause)}`);
+      }
+    }
+    if (updated > 0) {
+      toast.success(
+        `已将 ${updated} 个文件设为${next === "public" ? "公开" : "私有"}`,
+      );
+      refreshFiles();
+    }
+  }
+
+  function copyFilesToClipboard(items: MultiFileItem[], mode: "copy" | "cut") {
+    if (items.length === 0) return;
+    setClipboard({ mode, kind: "files", items });
+    toast.success(
+      mode === "copy"
+        ? `已复制 ${items.length} 个文件，进入目标文件夹后右键粘贴即可生成副本`
+        : `已剪切 ${items.length} 个文件，进入目标文件夹后右键粘贴即可移动`,
+    );
+  }
+
+  function cutFolderToClipboard(folder: MultiFolderItem) {
+    setClipboard({ mode: "cut", kind: "folder", folder });
+    toast.success(
+      `已剪切文件夹「${folder.folder.name}」，在目标位置右键粘贴即可移动`,
+    );
+  }
+
+  async function pasteInto(
+    targetNodeId: string,
+    targetFolderId: string | null,
+  ) {
+    if (!clipboard || pasting) return;
+    const destNode = connectedNodes.find((n) => n.node.id === targetNodeId);
+    if (!destNode) {
+      toast.error("未找到目标节点连接");
+      return;
+    }
+    setPasting(true);
+    try {
+      if (clipboard.kind === "folder") {
+        const src = clipboard.folder;
+        if (src.node.id !== targetNodeId) {
+          toast.error("暂不支持跨节点移动文件夹");
+          return;
+        }
+        if (src.folder.id === targetFolderId) {
+          toast.error("不能将文件夹移动到自身里面");
+          return;
+        }
+        await src.client.json(`/folders/${src.folder.id}`, "PATCH", {
+          parent_id: targetFolderId,
+        });
+        toast.success(`已移动文件夹：${src.folder.name}`);
+        setClipboard(null);
+        refreshFiles();
+        return;
+      }
+
+      if (clipboard.mode === "cut") {
+        let moved = 0;
+        let skipped = 0;
+        for (const item of clipboard.items) {
+          if (item.node.id !== targetNodeId) {
+            skipped++;
+            continue;
+          }
+          await item.client.json<VaultFile>(`/files/${item.file.id}`, "PATCH", {
+            folder_id: targetFolderId,
+          });
+          moved++;
+        }
+        if (moved === 0) {
+          toast.error("剪切的文件不在当前目标节点上，无法移动");
+          return;
+        }
+        toast.success(
+          skipped > 0
+            ? `已粘贴移动 ${moved} 个文件（跳过 ${skipped} 个跨节点文件）`
+            : `已粘贴移动 ${moved} 个文件`,
+        );
+        setClipboard(null);
+        refreshFiles();
+        return;
+      }
+
+      let copied = 0;
+      let skipped = 0;
+      for (const item of clipboard.items) {
+        if (item.file.state !== "ready" || item.node.id !== targetNodeId) {
+          skipped++;
+          continue;
+        }
+        const blob = await item.client.download(item.file.id);
+        const sameFolder =
+          (item.file.folder_id ?? null) === (targetFolderId ?? null);
+        const nextName = sameFolder
+          ? buildCopyName(item.file.name)
+          : item.file.name;
+        const uploadParams = new URLSearchParams({
+          name: nextName,
+          instance_id: item.file.instance_id,
+          visibility: item.file.visibility,
+        });
+        if (targetFolderId) uploadParams.set("folder_id", targetFolderId);
+        await destNode.client.request<VaultFile>(`/files?${uploadParams}`, {
+          method: "POST",
+          body: blob,
+          headers: {
+            "Content-Type": blob.type || "application/octet-stream",
+          },
+        });
+        copied++;
+      }
+      if (copied === 0) {
+        toast.error("没有可粘贴的同节点就绪文件");
+        return;
+      }
+      toast.success(
+        skipped > 0
+          ? `已粘贴生成 ${copied} 个文件副本（跳过 ${skipped} 项）`
+          : `已粘贴生成 ${copied} 个文件副本`,
+      );
+      refreshFiles();
+    } catch (cause) {
+      toast.error(`粘贴失败：${errorMessage(cause)}`);
+    } finally {
+      setPasting(false);
+    }
+  }
+
+  useEffect(() => {
+    const onExplorerKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, select, textarea, [contenteditable]")) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
+        return;
+
+      if (
+        event.key === "F2" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
+        const single =
+          selectedItems.length === 1
+            ? selectedItems[0]
+            : selectedItems.length === 0
+              ? selected
+              : undefined;
+        if (single) {
+          event.preventDefault();
+          setRenamingFile(single);
+        }
+        return;
+      }
+
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "c") {
+        if (window.getSelection()?.toString()) return;
+        const targetsList =
+          selectedItems.length > 0 ? selectedItems : selected ? [selected] : [];
+        if (targetsList.length > 0) {
+          event.preventDefault();
+          copyFilesToClipboard(targetsList, "copy");
+        }
+      } else if (key === "x") {
+        if (window.getSelection()?.toString()) return;
+        const targetsList =
+          selectedItems.length > 0 ? selectedItems : selected ? [selected] : [];
+        if (targetsList.length > 0) {
+          event.preventDefault();
+          copyFilesToClipboard(targetsList, "cut");
+        }
+      } else if (key === "v" && clipboard) {
+        const destNodeId =
+          currentFolder?.nodeId ??
+          nodeFilter ??
+          activeNode?.id ??
+          connectedNodes[0]?.node.id ??
+          "";
+        if (destNodeId) {
+          event.preventDefault();
+          void pasteInto(destNodeId, currentFolder?.folderId ?? null);
+        }
+      }
+    };
+    window.addEventListener("keydown", onExplorerKey);
+    return () => window.removeEventListener("keydown", onExplorerKey);
+  });
+
+  async function confirmBatchDelete() {
+    if (!batchDeleting?.length) return;
+    setBatchDeleteBusy(true);
+    let deleted = 0;
+    for (const item of batchDeleting) {
+      try {
+        await item.client.request(`/files/${item.file.id}`, {
+          method: "DELETE",
+        });
+        deleted++;
+      } catch (cause) {
+        toast.error(`${item.file.name} 删除失败：${errorMessage(cause)}`);
+      }
+    }
+    setBatchDeleteBusy(false);
+    setBatchDeleting(null);
+    if (deleted > 0) {
+      toast.success(`已删除 ${deleted} 个文件`);
+      setSelectedKeys([]);
+      closeDetail();
+      refreshFiles();
+    }
+  }
 
   const closeDetail = () => {
     setDetailClosed(true);
@@ -437,12 +817,114 @@ export function FilesPage() {
         <div
           className={`file-workspace ${result.isPlaceholderData ? "is-refetching" : ""}`}
         >
-          <div className="file-list">
+          <div
+            className="file-list"
+            onContextMenu={(event) => {
+              const target = event.target as HTMLElement;
+              if (target.closest("[data-context-item]")) return;
+              event.preventDefault();
+              openMenuAt(event.clientX, event.clientY, { kind: "blank" });
+            }}
+          >
+            {selectedItems.length > 1 && (
+              <div
+                className="selection-bar"
+                role="region"
+                aria-label="批量操作"
+              >
+                <span>已选 {selectedItems.length} 项</span>
+                <div className="selection-bar-actions">
+                  <Button
+                    variant="secondary"
+                    onClick={() => void batchCopyShareLinks(selectedItems)}
+                  >
+                    <Share2 />
+                    批量分享
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => void batchDownloadFiles(selectedItems)}
+                  >
+                    <Download />
+                    批量下载
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      void batchSetVisibility(selectedItems, "public")
+                    }
+                  >
+                    <Globe />
+                    设为公开
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      void batchSetVisibility(selectedItems, "private")
+                    }
+                  >
+                    <Lock />
+                    设为私有
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => setMovingFiles(selectedItems)}
+                  >
+                    <FolderInput />
+                    移动
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => copyFilesToClipboard(selectedItems, "copy")}
+                  >
+                    <Copy />
+                    复制
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => copyFilesToClipboard(selectedItems, "cut")}
+                  >
+                    <Scissors />
+                    剪切
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() => setBatchDeleting(selectedItems)}
+                  >
+                    <Trash2 />
+                    删除
+                  </Button>
+                  <Button variant="ghost" onClick={() => setSelectedKeys([])}>
+                    取消选择
+                  </Button>
+                </div>
+              </div>
+            )}
             {view === "list" || view === "details" ? (
               <div className="table-scroll">
                 <table>
                   <thead>
                     <tr>
+                      <th className="select-column">
+                        <input
+                          type="checkbox"
+                          className="file-checkbox"
+                          aria-label="全选当前页文件"
+                          checked={
+                            visibleItems.length > 0 &&
+                            visibleItems.every((item) =>
+                              selectedKeys.includes(item.key),
+                            )
+                          }
+                          onChange={(event) => {
+                            if (event.target.checked) {
+                              setSelectedKeys(visibleItems.map((i) => i.key));
+                            } else {
+                              setSelectedKeys([]);
+                            }
+                          }}
+                        />
+                      </th>
                       <th>名称</th>
                       <th>节点</th>
                       {view === "details" && <th>存储实例</th>}
@@ -454,7 +936,19 @@ export function FilesPage() {
                   </thead>
                   <tbody>
                     {visibleFolders.map((item) => (
-                      <tr key={item.key}>
+                      <tr
+                        key={item.key}
+                        data-context-item="folder"
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          openMenuAt(event.clientX, event.clientY, {
+                            kind: "folder",
+                            folder: item,
+                          });
+                        }}
+                      >
+                        <td className="select-column" />
                         <td>
                           <button
                             className="filename-button"
@@ -465,6 +959,7 @@ export function FilesPage() {
                                 folderId: item.folder.id,
                               });
                               setOffset(0);
+                              setSelectedKeys([]);
                             }}
                           >
                             <span className="file-thumbnail">
@@ -506,68 +1001,108 @@ export function FilesPage() {
                         <td className="visibility-cell">—</td>
                       </tr>
                     ))}
-                    {result.data.items.map((item) => (
-                      <tr
-                        key={item.key}
-                        className={selected?.key === item.key ? "selected" : ""}
-                      >
-                        <td>
-                          <button
-                            className="filename-button"
-                            aria-label={`查看 ${item.file.name} 详情`}
-                            onClick={() => choose(item)}
-                          >
-                            <FileThumbnail
-                              file={item.file}
-                              client={item.client}
+                    {visibleItems.map((item) => {
+                      const isMultiSelected = selectedKeys.includes(item.key);
+                      const isRowSelected =
+                        isMultiSelected || selected?.key === item.key;
+                      return (
+                        <tr
+                          key={item.key}
+                          data-context-item="file"
+                          className={isRowSelected ? "selected" : ""}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            if (!selectedKeys.includes(item.key)) {
+                              setSelectedKeys([item.key]);
+                              setAnchorKey(item.key);
+                              setSelectedKey(item.key);
+                            }
+                            openMenuAt(event.clientX, event.clientY, {
+                              kind: "file",
+                            });
+                          }}
+                        >
+                          <td className="select-column">
+                            <input
+                              type="checkbox"
+                              className="file-checkbox"
+                              aria-label={`选择 ${item.file.name}`}
+                              checked={isMultiSelected}
+                              onChange={() => toggleItemChecked(item)}
                             />
-                            <span className="filename" title={item.file.name}>
-                              {item.file.name}
-                            </span>
-                          </button>
-                        </td>
-                        <td>{item.node.name}</td>
-                        {view === "details" && (
-                          <td>
-                            <ProviderLabel instance={item.instance} />
                           </td>
-                        )}
-                        {view === "details" && (
                           <td>
-                            <FileBadge file={item.file} />
+                            <button
+                              className="filename-button"
+                              aria-label={`查看 ${item.file.name} 详情`}
+                              onClick={(event) => handleSelectItem(item, event)}
+                            >
+                              <FileThumbnail
+                                file={item.file}
+                                client={item.client}
+                              />
+                              <span className="filename" title={item.file.name}>
+                                {item.file.name}
+                              </span>
+                            </button>
                           </td>
-                        )}
-                        <td className="mono">
-                          {formatTime(item.file.created_at)}
-                        </td>
-                        <td className="mono">{formatBytes(item.file.size)}</td>
-                        <td className="visibility-cell">
-                          <button
-                            type="button"
-                            className="visibility visibility-toggle"
-                            title="点击切换公开/私有"
-                            onClick={() => void toggleVisibility(item)}
-                          >
-                            {item.file.visibility === "private" ? (
-                              <Lock />
-                            ) : (
-                              <Globe />
-                            )}
-                            {item.file.visibility === "private"
-                              ? "私有"
-                              : "公开"}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                          <td>{item.node.name}</td>
+                          {view === "details" && (
+                            <td>
+                              <ProviderLabel instance={item.instance} />
+                            </td>
+                          )}
+                          {view === "details" && (
+                            <td>
+                              <FileBadge file={item.file} />
+                            </td>
+                          )}
+                          <td className="mono">
+                            {formatTime(item.file.created_at)}
+                          </td>
+                          <td className="mono">
+                            {formatBytes(item.file.size)}
+                          </td>
+                          <td className="visibility-cell">
+                            <button
+                              type="button"
+                              className="visibility visibility-toggle"
+                              title="点击切换公开/私有"
+                              onClick={() => void toggleVisibility(item)}
+                            >
+                              {item.file.visibility === "private" ? (
+                                <Lock />
+                              ) : (
+                                <Globe />
+                              )}
+                              {item.file.visibility === "private"
+                                ? "私有"
+                                : "公开"}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             ) : (
-              (visibleFolders.length > 0 || result.data.items.length > 0) && (
+              (visibleFolders.length > 0 || visibleItems.length > 0) && (
                 <ul className={`file-view file-view-${view}`} aria-label="文件">
                   {visibleFolders.map((item) => (
-                    <li key={item.key}>
+                    <li
+                      key={item.key}
+                      data-context-item="folder"
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        openMenuAt(event.clientX, event.clientY, {
+                          kind: "folder",
+                          folder: item,
+                        });
+                      }}
+                    >
                       <button
                         type="button"
                         className="file-tile"
@@ -578,6 +1113,7 @@ export function FilesPage() {
                             folderId: item.folder.id,
                           });
                           setOffset(0);
+                          setSelectedKeys([]);
                         }}
                       >
                         <FolderIcon />
@@ -587,26 +1123,53 @@ export function FilesPage() {
                       </button>
                     </li>
                   ))}
-                  {result.data.items.map((item) => (
-                    <li key={item.key}>
-                      <button
-                        type="button"
-                        className="file-tile"
-                        aria-label={`查看 ${item.file.name} 详情`}
-                        aria-pressed={
-                          selected?.key === item.key &&
-                          !detailClosed &&
-                          (!mobile || mobileOpen)
-                        }
-                        onClick={() => choose(item)}
+                  {visibleItems.map((item) => {
+                    const isChecked = selectedKeys.includes(item.key);
+                    const isActiveTile =
+                      isChecked ||
+                      (selected?.key === item.key &&
+                        !detailClosed &&
+                        (!mobile || mobileOpen));
+                    return (
+                      <li
+                        key={item.key}
+                        data-context-item="file"
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          if (!selectedKeys.includes(item.key)) {
+                            setSelectedKeys([item.key]);
+                            setAnchorKey(item.key);
+                            setSelectedKey(item.key);
+                          }
+                          openMenuAt(event.clientX, event.clientY, {
+                            kind: "file",
+                          });
+                        }}
                       >
-                        <FileThumbnail file={item.file} client={item.client} />
-                        <span className="filename" title={item.file.name}>
-                          {item.file.name}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
+                        <button
+                          type="button"
+                          className={`file-tile ${isChecked ? "is-checked" : ""}`}
+                          aria-label={`查看 ${item.file.name} 详情`}
+                          aria-pressed={isActiveTile}
+                          onClick={(event) => handleSelectItem(item, event)}
+                        >
+                          {isChecked && (
+                            <span className="tile-check" aria-hidden="true">
+                              <Check />
+                            </span>
+                          )}
+                          <FileThumbnail
+                            file={item.file}
+                            client={item.client}
+                          />
+                          <span className="filename" title={item.file.name}>
+                            {item.file.name}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )
             )}
@@ -774,6 +1337,30 @@ export function FilesPage() {
         }}
         onUpdated={refreshFiles}
       />
+      <RenameFileDialog
+        item={renamingFile}
+        open={renamingFile !== null}
+        onOpenChange={(open) => {
+          if (!open) setRenamingFile(null);
+        }}
+        onUpdated={refreshFiles}
+      />
+      <MoveFilesDialog
+        items={movingFiles ?? []}
+        allFolders={allFolders}
+        open={movingFiles !== null && movingFiles.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setMovingFiles(null);
+        }}
+        onMoved={refreshFiles}
+      />
+      <CreateShareDialog
+        items={sharingFiles ?? []}
+        open={sharingFiles !== null && sharingFiles.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setSharingFiles(null);
+        }}
+      />
       <ConfirmDialog
         open={deletingFolder !== null}
         onOpenChange={(open) => {
@@ -786,6 +1373,365 @@ export function FilesPage() {
         onConfirm={() => void confirmDeleteFolder()}
         busy={deletingFolderBusy}
       />
+      <ConfirmDialog
+        open={batchDeleting !== null}
+        onOpenChange={(open) => {
+          if (!open) setBatchDeleting(null);
+        }}
+        title={
+          batchDeleting
+            ? batchDeleting.length > 1
+              ? `删除选中的 ${batchDeleting.length} 个文件？`
+              : `删除文件 ${batchDeleting[0]?.file.name ?? ""}？`
+            : ""
+        }
+        description="删除后无法恢复，请确认操作。"
+        onConfirm={() => void confirmBatchDelete()}
+        busy={batchDeleteBusy}
+      />
+      {contextMenu && (
+        <div
+          className="file-context-menu"
+          role="menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {contextMenu.kind === "file" && (
+            <>
+              {selectedItems.length === 1 && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setDetailClosed(false);
+                    if (mobile) setMobileOpen(true);
+                    setContextMenu(null);
+                  }}
+                >
+                  <Eye />
+                  查看详情
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  void batchCopyShareLinks(
+                    selectedItems.length > 0
+                      ? selectedItems
+                      : selected
+                        ? [selected]
+                        : [],
+                  );
+                  setContextMenu(null);
+                }}
+              >
+                <Share2 />
+                {selectedItems.length > 1
+                  ? `批量复制分享链接（${selectedItems.length}）`
+                  : "复制分享链接"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  void batchDownloadFiles(
+                    selectedItems.length > 0
+                      ? selectedItems
+                      : selected
+                        ? [selected]
+                        : [],
+                  );
+                  setContextMenu(null);
+                }}
+              >
+                <Download />
+                {selectedItems.length > 1
+                  ? `批量下载（${selectedItems.length}）`
+                  : "下载原文件"}
+              </button>
+              <div className="context-menu-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetsList =
+                    selectedItems.length > 0
+                      ? selectedItems
+                      : selected
+                        ? [selected]
+                        : [];
+                  copyFilesToClipboard(targetsList, "copy");
+                  setContextMenu(null);
+                }}
+              >
+                <Copy />
+                {selectedItems.length > 1
+                  ? `复制（${selectedItems.length}）`
+                  : "复制"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetsList =
+                    selectedItems.length > 0
+                      ? selectedItems
+                      : selected
+                        ? [selected]
+                        : [];
+                  copyFilesToClipboard(targetsList, "cut");
+                  setContextMenu(null);
+                }}
+              >
+                <Scissors />
+                {selectedItems.length > 1
+                  ? `剪切（${selectedItems.length}）`
+                  : "剪切"}
+              </button>
+              {(selectedItems.length === 1 ||
+                (selectedItems.length === 0 && selected)) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetFile = selectedItems[0] ?? selected;
+                    if (targetFile) setRenamingFile(targetFile);
+                    setContextMenu(null);
+                  }}
+                >
+                  <Pencil />
+                  重命名
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetsList =
+                    selectedItems.length > 0
+                      ? selectedItems
+                      : selected
+                        ? [selected]
+                        : [];
+                  if (targetsList.length > 0) setMovingFiles(targetsList);
+                  setContextMenu(null);
+                }}
+              >
+                <FolderInput />
+                {selectedItems.length > 1
+                  ? `移动到...（${selectedItems.length}）`
+                  : "移动到..."}
+              </button>
+              <div className="context-menu-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetsList =
+                    selectedItems.length > 0
+                      ? selectedItems
+                      : selected
+                        ? [selected]
+                        : [];
+                  const allPublic = targetsList.every(
+                    (i) => i.file.visibility === "public",
+                  );
+                  void batchSetVisibility(
+                    targetsList,
+                    allPublic ? "private" : "public",
+                  );
+                  setContextMenu(null);
+                }}
+              >
+                <Globe />
+                {(selectedItems.length > 0
+                  ? selectedItems
+                  : selected
+                    ? [selected]
+                    : []
+                ).every((i) => i.file.visibility === "public")
+                  ? "设为私有"
+                  : "设为公开"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="is-danger"
+                onClick={() => {
+                  const targetsList =
+                    selectedItems.length > 0
+                      ? selectedItems
+                      : selected
+                        ? [selected]
+                        : [];
+                  setBatchDeleting(targetsList);
+                  setContextMenu(null);
+                }}
+              >
+                <Trash2 />
+                {selectedItems.length > 1
+                  ? `批量删除（${selectedItems.length}）`
+                  : "删除"}
+              </button>
+            </>
+          )}
+          {contextMenu.kind === "folder" && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setCurrentFolder({
+                    nodeId: contextMenu.folder.node.id,
+                    folderId: contextMenu.folder.folder.id,
+                  });
+                  setOffset(0);
+                  setSelectedKeys([]);
+                  setContextMenu(null);
+                }}
+              >
+                <FolderIcon />
+                打开文件夹
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  cutFolderToClipboard(contextMenu.folder);
+                  setContextMenu(null);
+                }}
+              >
+                <Scissors />
+                剪切文件夹
+              </button>
+              {clipboard && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={pasting}
+                  onClick={() => {
+                    void pasteInto(
+                      contextMenu.folder.node.id,
+                      contextMenu.folder.folder.id,
+                    );
+                    setContextMenu(null);
+                  }}
+                >
+                  <ClipboardPaste />
+                  {clipboard.mode === "cut"
+                    ? "粘贴移动到此文件夹"
+                    : "粘贴到此文件夹"}
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setEditingFolder(contextMenu.folder);
+                  setContextMenu(null);
+                }}
+              >
+                <Pencil />
+                重命名 / 移动
+              </button>
+              <div className="context-menu-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="is-danger"
+                onClick={() => {
+                  setDeletingFolder(contextMenu.folder);
+                  setContextMenu(null);
+                }}
+              >
+                <Trash2 />
+                删除文件夹
+              </button>
+            </>
+          )}
+          {contextMenu.kind === "blank" && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setCreateFolderOpen(true);
+                  setContextMenu(null);
+                }}
+              >
+                <FolderPlus />
+                新建文件夹
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUploadOpen(true);
+                  setContextMenu(null);
+                }}
+              >
+                <Upload />
+                上传文件
+              </button>
+              {clipboard && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={pasting}
+                  onClick={() => {
+                    const destNodeId =
+                      currentFolder?.nodeId ??
+                      nodeFilter ??
+                      activeNode?.id ??
+                      connectedNodes[0]?.node.id ??
+                      "";
+                    if (destNodeId) {
+                      void pasteInto(
+                        destNodeId,
+                        currentFolder?.folderId ?? null,
+                      );
+                    }
+                    setContextMenu(null);
+                  }}
+                >
+                  <ClipboardPaste />
+                  {clipboard.kind === "folder"
+                    ? `粘贴移动文件夹「${clipboard.folder.folder.name}」`
+                    : clipboard.mode === "cut"
+                      ? `粘贴移动 ${clipboard.items.length} 个文件`
+                      : `粘贴 ${clipboard.items.length} 个文件副本`}
+                </button>
+              )}
+              {visibleItems.length > 0 && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSelectedKeys(visibleItems.map((i) => i.key));
+                    setContextMenu(null);
+                  }}
+                >
+                  <Check />
+                  全选当前页
+                </button>
+              )}
+              <div className="context-menu-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  refreshFiles();
+                  setContextMenu(null);
+                }}
+              >
+                <RefreshCw />
+                刷新列表
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }

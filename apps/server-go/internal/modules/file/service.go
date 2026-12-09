@@ -4,8 +4,12 @@ package file
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"fluxvault/server-go/internal/fault"
@@ -43,9 +47,9 @@ type ObjectStore interface {
 
 // UploadInput 承载一次文件上传的元数据和原始正文流
 type UploadInput struct {
-	Name, InstanceID, Visibility, ContentType string
-	FolderID                                  *string
-	Body                                      io.Reader
+	Name, InstanceID, Visibility, ContentType, BaseURL string
+	FolderID                                           *string
+	Body                                               io.Reader
 }
 
 // Upload 检查上传权限和实例能力，先保存 pending 再写正文，只有元数据确认成功才返回 ready
@@ -88,7 +92,19 @@ func (s *Service) Upload(ctx context.Context, p identity.Principal, cmd UploadIn
 	if err = s.fileRepo.CreateFile(ctx, f); err != nil {
 		return File{}, err
 	}
-	locator, size, err := s.objectStore.Upload(ctx, instance, f.ID, cmd.Body)
+	sharePath := "/api/v1/files/" + f.ID + "/content"
+	switch f.ContentType {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp":
+		if parsed, parseErr := uuid.Parse(f.ID); parseErr == nil {
+			sharePath = "/i/" + base64.RawURLEncoding.EncodeToString(parsed[:])
+		}
+	}
+	uploadCtx := storage.WithUploadInfo(ctx, storage.UploadInfo{
+		Name:      f.Name,
+		ShareURL:  strings.TrimRight(cmd.BaseURL, "/") + sharePath,
+		CreatedAt: f.CreatedAt,
+	})
+	locator, size, err := s.objectStore.Upload(uploadCtx, instance, f.ID, cmd.Body)
 	if err != nil {
 		code := "storage_failure"
 		message := "上传未完成，文件记录已保留供排查"
@@ -278,14 +294,21 @@ func (s *Service) DeleteFolder(ctx context.Context, p identity.Principal, id str
 	return s.fileRepo.DeleteFolder(ctx, id)
 }
 
-// UpdateFile 更新文件所属文件夹或可见性
-func (s *Service) UpdateFile(ctx context.Context, p identity.Principal, id string, setFolder bool, folderID *string, visibility *string) (File, error) {
+// UpdateFile 更新文件名称、所属文件夹或可见性
+func (s *Service) UpdateFile(ctx context.Context, p identity.Principal, id string, name *string, setFolder bool, folderID *string, visibility *string) (File, error) {
 	f, err := s.fileRepo.FindFile(ctx, id)
 	if err != nil {
 		return File{}, err
 	}
 	if !f.CanRead(p) && !f.CanDelete(p) {
 		return File{}, fault.NotFound()
+	}
+	if name != nil {
+		trimmed := strings.TrimSpace(*name)
+		if err := ValidateName(trimmed); err != nil {
+			return File{}, err
+		}
+		name = &trimmed
 	}
 	if visibility != nil {
 		if *visibility != "private" && *visibility != "public" {
@@ -304,5 +327,129 @@ func (s *Service) UpdateFile(ctx context.Context, p identity.Principal, id strin
 			return File{}, err
 		}
 	}
-	return s.fileRepo.UpdateFile(ctx, id, setFolder, folderID, visibility)
+	return s.fileRepo.UpdateFile(ctx, id, name, setFolder, folderID, visibility)
+}
+
+func newShareCode() (string, error) {
+	var raw [7]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw[:]), nil
+}
+
+// ListShares 列出当前身份可见的分享记录
+func (s *Service) ListShares(ctx context.Context, p identity.Principal) ([]Share, error) {
+	owner := ""
+	if !p.Admin {
+		owner = p.Owner()
+	}
+	return s.fileRepo.ListShares(ctx, owner)
+}
+
+// CreateShare 校验目标文件并生成带可选有效期的分享记录
+func (s *Service) CreateShare(ctx context.Context, p identity.Principal, title string, fileIDs []string, expiresAt *time.Time) (Share, error) {
+	if len(fileIDs) == 0 || len(fileIDs) > 50 {
+		return Share{}, fault.New("invalid_request", "请选择 1 至 50 个文件进行分享")
+	}
+	seen := make(map[string]struct{}, len(fileIDs))
+	unique := make([]string, 0, len(fileIDs))
+	firstName := ""
+	for _, id := range fileIDs {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		f, err := s.fileRepo.FindFile(ctx, id)
+		if err != nil {
+			return Share{}, err
+		}
+		if !f.CanRead(p) && !f.CanDelete(p) {
+			return Share{}, fault.NotFound()
+		}
+		if f.State != "ready" || f.Visibility != "public" {
+			return Share{}, fault.New("invalid_request", "仅已就绪的公开文件可创建分享链接")
+		}
+		if firstName == "" {
+			firstName = f.Name
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	cleanTitle := strings.TrimSpace(title)
+	if cleanTitle == "" {
+		if len(unique) == 1 {
+			cleanTitle = firstName
+		} else {
+			cleanTitle = fmt.Sprintf("%s 等 %d 个文件", firstName, len(unique))
+		}
+	}
+	if len(cleanTitle) > 200 {
+		cleanTitle = cleanTitle[:200]
+	}
+	code, err := newShareCode()
+	if err != nil {
+		return Share{}, err
+	}
+	now := time.Now().UTC()
+	var exp *time.Time
+	if expiresAt != nil {
+		t := expiresAt.UTC()
+		exp = &t
+	}
+	share := Share{
+		ID:        uuid.NewString(),
+		Code:      code,
+		Title:     cleanTitle,
+		FileIDs:   unique,
+		OwnerID:   p.Owner(),
+		ExpiresAt: exp,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.fileRepo.CreateShare(ctx, share); err != nil {
+		return Share{}, err
+	}
+	return share, nil
+}
+
+// GetPublicShareByCode 按短码读取分享记录（供公开分享页校验状态）
+func (s *Service) GetPublicShareByCode(ctx context.Context, code string) (Share, error) {
+	return s.fileRepo.FindShareByCode(ctx, code)
+}
+
+// UpdateShare 修改分享标题、有效期或停止/恢复状态
+func (s *Service) UpdateShare(ctx context.Context, p identity.Principal, id string, title *string, setExpires bool, expiresAt *time.Time, revoked *bool) (Share, error) {
+	existing, err := s.fileRepo.FindShare(ctx, id)
+	if err != nil {
+		return Share{}, err
+	}
+	if !p.Admin && existing.OwnerID != p.Owner() {
+		return Share{}, fault.NotFound()
+	}
+	var cleanTitle *string
+	if title != nil {
+		t := strings.TrimSpace(*title)
+		if t == "" || len(t) > 200 {
+			return Share{}, fault.New("invalid_request", "分享名称长度必须为 1 至 200 字符")
+		}
+		cleanTitle = &t
+	}
+	var exp *time.Time
+	if setExpires && expiresAt != nil {
+		t := expiresAt.UTC()
+		exp = &t
+	}
+	return s.fileRepo.UpdateShare(ctx, id, cleanTitle, setExpires, exp, revoked)
+}
+
+// DeleteShare 删除分享记录
+func (s *Service) DeleteShare(ctx context.Context, p identity.Principal, id string) error {
+	existing, err := s.fileRepo.FindShare(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !p.Admin && existing.OwnerID != p.Owner() {
+		return fault.NotFound()
+	}
+	return s.fileRepo.DeleteShare(ctx, id)
 }

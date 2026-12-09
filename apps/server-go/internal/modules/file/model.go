@@ -49,3 +49,27 @@ type Filter struct {
 
 // Page 携带文件列表与分页元数据
 type Page = pagination.Page[File]
+
+// Share 记录可控的公开分享链接及有效期状态
+type Share struct {
+	ID        string
+	Code      string
+	Title     string
+	FileIDs   []string
+	OwnerID   string
+	ExpiresAt *time.Time
+	RevokedAt *time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Status 计算分享记录当前是否有效、已过期或已停止
+func (s Share) Status(now time.Time) string {
+	if s.RevokedAt != nil {
+		return "revoked"
+	}
+	if s.ExpiresAt != nil && !now.Before(*s.ExpiresAt) {
+		return "expired"
+	}
+	return "active"
+}

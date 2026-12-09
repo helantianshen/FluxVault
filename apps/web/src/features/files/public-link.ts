@@ -13,11 +13,19 @@ function shortCode(id: string): string | null {
 export function shortPublicLink(
   file: VaultFile,
   link: string,
-  kind: "s" | "p" | "i" = "s",
+  kind: "s" | "p" | "i" | "g" = "s",
 ) {
   const code = shortCode(file.id);
   if (!code) return null;
   return new URL(`/${kind}/${code}`, link).href;
+}
+
+export function galleryPublicLink(files: VaultFile[], link: string) {
+  const codes = files
+    .map((file) => shortCode(file.id))
+    .filter((code): code is string => code !== null);
+  if (codes.length === 0) return null;
+  return new URL(`/g/${codes.join(".")}`, link).href;
 }
 
 /** 从公开入口生成稳定地址，缺少配置时不猜测管理域名 */

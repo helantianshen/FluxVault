@@ -81,6 +81,9 @@ export function filesRepository(state: MemoryState): FileRepository {
     async updateFile(id: string, patch) {
       const f = state.files.get(id);
       if (!f) throw notFound();
+      if (patch.name !== undefined) {
+        f.name = patch.name;
+      }
       if (patch.setFolder) {
         if (patch.folderID && !state.folders.has(patch.folderID))
           throw notFound();
@@ -152,6 +155,42 @@ export function filesRepository(state: MemoryState): FileRepository {
           throw new Fault("conflict", "文件夹非空，无法删除");
       }
       state.folders.delete(id);
+    },
+    async listShares(ownerID?: string) {
+      return [...state.shares.values()]
+        .filter((s) => !ownerID || s.ownerID === ownerID)
+        .sort(
+          (a, b) =>
+            b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+        )
+        .map((s) => structuredClone(s));
+    },
+    async findShare(id: string) {
+      const share = state.shares.get(id);
+      if (!share) throw notFound();
+      return structuredClone(share);
+    },
+    async findShareByCode(code: string) {
+      const share = [...state.shares.values()].find((s) => s.code === code);
+      if (!share) throw notFound();
+      return structuredClone(share);
+    },
+    async createShare(share) {
+      state.shares.set(share.id, structuredClone(share));
+    },
+    async updateShare(id: string, patch) {
+      const share = state.shares.get(id);
+      if (!share) throw notFound();
+      if (patch.title !== undefined) share.title = patch.title;
+      if (patch.setExpires) share.expiresAt = patch.expiresAt ?? null;
+      if (patch.revoked !== undefined) {
+        share.revokedAt = patch.revoked ? new Date().toISOString() : null;
+      }
+      share.updatedAt = new Date().toISOString();
+      return structuredClone(share);
+    },
+    async deleteShare(id: string) {
+      if (!state.shares.delete(id)) throw notFound();
     },
   };
 }

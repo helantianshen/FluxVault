@@ -175,11 +175,22 @@ func (h *Handler) Upload(c *gin.Context) {
 	if v := strings.TrimSpace(c.Query("folder_id")); v != "" && v != "root" {
 		folderID = &v
 	}
+	scheme := "http"
+	if proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); proto != "" {
+		scheme = strings.Split(proto, ",")[0]
+	} else if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	baseURL := ""
+	if host := strings.TrimSpace(c.Request.Host); host != "" {
+		baseURL = scheme + "://" + host
+	}
 	f, err := h.service.Upload(c.Request.Context(), middleware.Principal(c), UploadInput{
 		Name:        c.Query("name"),
 		InstanceID:  c.Query("instance_id"),
 		Visibility:  c.Query("visibility"),
 		ContentType: contentType,
+		BaseURL:     baseURL,
 		FolderID:    folderID,
 		Body:        c.Request.Body,
 	})
@@ -320,12 +331,21 @@ func (h *Handler) Delete(c *gin.Context) {
 	c.Status(204)
 }
 
-// UpdateFile 更新文件所属文件夹或可见性
+// UpdateFile 更新文件名称、所属文件夹或可见性
 // PATCH /admin/v1/files/:id
 func (h *Handler) UpdateFile(c *gin.Context) {
 	var raw map[string]json.RawMessage
 	if !httpx.Decode(c, &raw) {
 		return
+	}
+	var name *string
+	if v, ok := raw["name"]; ok {
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			httpx.Error(c, fault.New("invalid_request", "请求 JSON 格式或字段无效"))
+			return
+		}
+		name = &s
 	}
 	var folderID *string
 	setFolder := false
@@ -349,7 +369,7 @@ func (h *Handler) UpdateFile(c *gin.Context) {
 		}
 		visibility = &s
 	}
-	f, err := h.service.UpdateFile(c.Request.Context(), middleware.Principal(c), c.Param("id"), setFolder, folderID, visibility)
+	f, err := h.service.UpdateFile(c.Request.Context(), middleware.Principal(c), c.Param("id"), name, setFolder, folderID, visibility)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -434,6 +454,131 @@ func (h *Handler) UpdateFolder(c *gin.Context) {
 // DELETE /admin/v1/folders/:id
 func (h *Handler) DeleteFolder(c *gin.Context) {
 	if err := h.service.DeleteFolder(c.Request.Context(), middleware.Principal(c), c.Param("id")); err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.Status(204)
+}
+
+// ShareDTO 是分享记录的输出视图
+type ShareDTO struct {
+	ID        string     `json:"id"`
+	Code      string     `json:"code"`
+	Title     string     `json:"title"`
+	FileIDs   []string   `json:"file_ids"`
+	FileCount int        `json:"file_count"`
+	OwnerID   string     `json:"owner_id"`
+	Status    string     `json:"status"`
+	ExpiresAt *time.Time `json:"expires_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+func shareDTO(s Share) ShareDTO {
+	ids := s.FileIDs
+	if ids == nil {
+		ids = []string{}
+	}
+	return ShareDTO{
+		ID:        s.ID,
+		Code:      s.Code,
+		Title:     s.Title,
+		FileIDs:   ids,
+		FileCount: len(ids),
+		OwnerID:   s.OwnerID,
+		Status:    s.Status(time.Now().UTC()),
+		ExpiresAt: s.ExpiresAt,
+		RevokedAt: s.RevokedAt,
+		CreatedAt: s.CreatedAt,
+		UpdatedAt: s.UpdatedAt,
+	}
+}
+
+// ListShares 列出当前身份可见的分享链接
+// GET /admin/v1/shares
+func (h *Handler) ListShares(c *gin.Context) {
+	items, err := h.service.ListShares(c.Request.Context(), middleware.Principal(c))
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	out := make([]ShareDTO, 0, len(items))
+	for _, item := range items {
+		out = append(out, shareDTO(item))
+	}
+	c.JSON(200, gin.H{"items": out})
+}
+
+// CreateShare 创建分享链接
+// POST /admin/v1/shares
+func (h *Handler) CreateShare(c *gin.Context) {
+	var body struct {
+		Title     string     `json:"title"`
+		FileIDs   []string   `json:"file_ids"`
+		ExpiresAt *time.Time `json:"expires_at"`
+	}
+	if !httpx.Decode(c, &body) {
+		return
+	}
+	share, err := h.service.CreateShare(c.Request.Context(), middleware.Principal(c), body.Title, body.FileIDs, body.ExpiresAt)
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.JSON(201, shareDTO(share))
+}
+
+// UpdateShare 修改分享有效期或停止/恢复分享
+// PATCH /admin/v1/shares/:id
+func (h *Handler) UpdateShare(c *gin.Context) {
+	var raw map[string]json.RawMessage
+	if !httpx.Decode(c, &raw) {
+		return
+	}
+	var title *string
+	if v, ok := raw["title"]; ok {
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			httpx.Error(c, fault.New("invalid_request", "请求 JSON 格式或字段无效"))
+			return
+		}
+		title = &s
+	}
+	var expiresAt *time.Time
+	setExpires := false
+	if v, ok := raw["expires_at"]; ok {
+		setExpires = true
+		if string(bytes.TrimSpace(v)) != "null" {
+			var t time.Time
+			if err := json.Unmarshal(v, &t); err != nil {
+				httpx.Error(c, fault.New("invalid_request", "有效期时间格式无效"))
+				return
+			}
+			expiresAt = &t
+		}
+	}
+	var revoked *bool
+	if v, ok := raw["revoked"]; ok {
+		var b bool
+		if err := json.Unmarshal(v, &b); err != nil {
+			httpx.Error(c, fault.New("invalid_request", "请求 JSON 格式或字段无效"))
+			return
+		}
+		revoked = &b
+	}
+	share, err := h.service.UpdateShare(c.Request.Context(), middleware.Principal(c), c.Param("id"), title, setExpires, expiresAt, revoked)
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.JSON(200, shareDTO(share))
+}
+
+// DeleteShare 删除分享记录
+// DELETE /admin/v1/shares/:id
+func (h *Handler) DeleteShare(c *gin.Context) {
+	if err := h.service.DeleteShare(c.Request.Context(), middleware.Principal(c), c.Param("id")); err != nil {
 		httpx.Error(c, err)
 		return
 	}

@@ -143,13 +143,16 @@ func (s *fileRepository) RemoveFile(_ context.Context, id string) error {
 	return nil
 }
 
-// UpdateFile 在写锁内更新文件所属文件夹或可见性
-func (s *fileRepository) UpdateFile(_ context.Context, id string, setFolder bool, folderID *string, visibility *string) (file.File, error) {
+// UpdateFile 在写锁内更新文件名称、所属文件夹或可见性
+func (s *fileRepository) UpdateFile(_ context.Context, id string, name *string, setFolder bool, folderID *string, visibility *string) (file.File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f, ok := s.files[id]
 	if !ok {
 		return f, fault.NotFound()
+	}
+	if name != nil {
+		f.Name = *name
 	}
 	if setFolder {
 		if folderID != nil {
@@ -264,5 +267,110 @@ func (s *fileRepository) DeleteFolder(_ context.Context, id string) error {
 		}
 	}
 	delete(s.folders, id)
+	return nil
+}
+
+// ListShares 按权限范围列出分享记录
+func (s *fileRepository) ListShares(_ context.Context, ownerID string) ([]file.Share, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	items := make([]file.Share, 0, len(s.shares))
+	for _, item := range s.shares {
+		if ownerID != "" && item.OwnerID != ownerID {
+			continue
+		}
+		cloned := item
+		cloned.FileIDs = append([]string(nil), item.FileIDs...)
+		items = append(items, cloned)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].CreatedAt.Equal(items[j].CreatedAt) {
+			return items[i].CreatedAt.After(items[j].CreatedAt)
+		}
+		return items[i].ID > items[j].ID
+	})
+	return items, nil
+}
+
+// FindShare 按 ID 查找分享记录
+func (s *fileRepository) FindShare(_ context.Context, id string) (file.Share, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	item, ok := s.shares[id]
+	if !ok {
+		return file.Share{}, fault.NotFound()
+	}
+	item.FileIDs = append([]string(nil), item.FileIDs...)
+	return item, nil
+}
+
+// FindShareByCode 按短码查找分享记录
+func (s *fileRepository) FindShareByCode(_ context.Context, code string) (file.Share, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id, ok := s.shareCodes[code]
+	if !ok {
+		return file.Share{}, fault.NotFound()
+	}
+	item, ok := s.shares[id]
+	if !ok {
+		return file.Share{}, fault.NotFound()
+	}
+	item.FileIDs = append([]string(nil), item.FileIDs...)
+	return item, nil
+}
+
+// CreateShare 写入新的分享记录
+func (s *fileRepository) CreateShare(_ context.Context, share file.Share) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.shareCodes[share.Code]; exists {
+		return fault.New("conflict", "分享短码冲突，请重试")
+	}
+	cloned := share
+	cloned.FileIDs = append([]string(nil), share.FileIDs...)
+	s.shares[share.ID] = cloned
+	s.shareCodes[share.Code] = share.ID
+	return nil
+}
+
+// UpdateShare 更新分享标题、有效期或停止状态
+func (s *fileRepository) UpdateShare(_ context.Context, id string, title *string, setExpires bool, expiresAt *time.Time, revoked *bool) (file.Share, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	item, ok := s.shares[id]
+	if !ok {
+		return file.Share{}, fault.NotFound()
+	}
+	if title != nil {
+		item.Title = *title
+	}
+	if setExpires {
+		item.ExpiresAt = expiresAt
+	}
+	if revoked != nil {
+		if *revoked {
+			now := time.Now().UTC()
+			item.RevokedAt = &now
+		} else {
+			item.RevokedAt = nil
+		}
+	}
+	item.UpdatedAt = time.Now().UTC()
+	s.shares[id] = item
+	item.FileIDs = append([]string(nil), item.FileIDs...)
+	return item, nil
+}
+
+// DeleteShare 删除分享记录
+func (s *fileRepository) DeleteShare(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	item, ok := s.shares[id]
+	if !ok {
+		return fault.NotFound()
+	}
+	delete(s.shareCodes, item.Code)
+	delete(s.shares, id)
 	return nil
 }
