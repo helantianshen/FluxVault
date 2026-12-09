@@ -1215,13 +1215,17 @@ def manage(args, state):
             else:
                 new_key = secrets.token_urlsafe(32)
                 updated = {**(api or {}), "node_key": new_key}
-                atomic(API, json_bytes(updated), 0o640, gid)
-                run("systemctl", "restart", SERVICE)
-                ready(updated)
+                apply(state, updated, providers, restart=True)
                 print(f"节点连接 API Key（node_key）：{new_key}")
         elif action == "api-keys":
             node_key = (api or {}).get("node_key", "")
-            print(f"节点连接 API Key（node_key）：{node_key or '未配置（运行 sudo fluxvault node-key 生成）'}")
+            if not node_key:
+                node_key = secrets.token_urlsafe(32)
+                updated = {**(api or {}), "node_key": node_key}
+                apply(state, updated, providers, restart=True)
+                print(f"节点连接 API Key（node_key，已自动生成）：{node_key}")
+            else:
+                print(f"节点连接 API Key（node_key）：{node_key}")
             res = subprocess.run(command + ["-list-api-keys"], text=True, capture_output=True, check=True)
             lines = [line for line in res.stdout.splitlines() if line.strip()]
             if lines:
