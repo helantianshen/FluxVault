@@ -11,6 +11,7 @@ type Instance struct {
 	Provider         string
 	PrivateSupported bool
 	SecretRef        string
+	CredentialsEnc   string
 	Enabled          bool
 	CreatedAt        time.Time
 }

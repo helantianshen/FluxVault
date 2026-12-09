@@ -48,3 +48,20 @@ export const remoteLocator = z.strictObject({
   target: z.string().min(1),
   key: z.string().min(1),
 });
+
+export function validateProviderConfig(
+  provider: "s3" | "github" | "telegram",
+  value: unknown,
+) {
+  switch (provider) {
+    case "s3":
+      s3Config.parse(value);
+      return;
+    case "github":
+      githubConfig.parse(value);
+      return;
+    case "telegram":
+      telegramConfig.parse(value);
+      return;
+  }
+}

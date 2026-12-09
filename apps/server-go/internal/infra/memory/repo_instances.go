@@ -46,8 +46,8 @@ func (s *instanceRepository) CreateInstance(_ context.Context, i storage.Instanc
 	return nil
 }
 
-// UpdateInstance 在写锁内更新明确提供的名称和启用状态
-func (s *instanceRepository) UpdateInstance(_ context.Context, id string, name *string, enabled *bool) (storage.Instance, error) {
+// UpdateInstance 在写锁内更新明确提供的名称、启用状态或加密凭据
+func (s *instanceRepository) UpdateInstance(_ context.Context, id string, name *string, enabled *bool, credentialsEnc *string) (storage.Instance, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i, ok := s.instances[id]
@@ -59,6 +59,9 @@ func (s *instanceRepository) UpdateInstance(_ context.Context, id string, name *
 	}
 	if enabled != nil {
 		i.Enabled = *enabled
+	}
+	if credentialsEnc != nil {
+		i.CredentialsEnc = *credentialsEnc
 	}
 	s.instances[id] = i
 	return i, nil

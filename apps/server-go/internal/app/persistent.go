@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"fluxvault/server-go/internal/config"
 	"fluxvault/server-go/internal/fault"
 	"fluxvault/server-go/internal/infra/d1"
+	"fluxvault/server-go/internal/infra/providers"
 	"fluxvault/server-go/internal/middleware"
 	"fluxvault/server-go/internal/modules/auth"
 	"fluxvault/server-go/internal/modules/file"
@@ -130,6 +132,11 @@ func Persistent(c config.Config) (routes server.Routes, cleanup func() error, er
 	}
 	admin.ConfigurePairing(c.NodeKey, false)
 	instanceService := storage.NewService(instances)
+	instanceService.ConfigureCredentials(
+		c.JWTSecret,
+		func(ref string) bool { v, ok := os.LookupEnv(ref); return ok && v != "" },
+		providers.ValidateConfig,
+	)
 	keyService := identity.NewService(keys)
 	handlers := server.Handlers{
 		Mode: c.Mode, UploadBytes: c.UploadBytes(), Auth: auth.NewHandler(admin),

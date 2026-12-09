@@ -188,15 +188,12 @@ export function loadNodesState(): NodesState {
     }
   }
 
-  if (nodes.length === 0 && builtinNodes.length > 0) {
+  if (builtinNodes.length > 0) {
     nodes = builtinNodes;
-    activeId = builtinNodes[0].id;
-  } else if (builtinNodes.length > 0) {
-    for (const b of builtinNodes) {
-      if (!nodes.some((n) => n.id === b.id || n.admin === b.admin)) {
-        nodes.push(b);
-      }
+    if (!nodes.some((item) => item.id === activeId)) {
+      activeId = builtinNodes[0].id;
     }
+    return { nodes, activeId };
   }
 
   if (nodes.length > 0 && !nodes.some((item) => item.id === activeId)) {

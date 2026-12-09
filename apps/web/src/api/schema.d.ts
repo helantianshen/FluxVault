@@ -440,6 +440,7 @@ export interface components {
             private_supported: boolean;
             secret_ref: string;
             enabled: boolean;
+            configured?: boolean;
             /** Format: date-time */
             created_at: string;
         };
@@ -452,11 +453,18 @@ export interface components {
             provider: "s3" | "telegram" | "github";
             /** @description 实例是否具备真实私有访问能力。mock 仅模拟此策略，真实接入时必须核验上游权限。 */
             private_supported: boolean;
-            secret_ref: string;
+            secret_ref?: string;
+            /** @description 可选的内联存储源凭据（仅写入保存，不回传明文）。 */
+            credentials?: {
+                [key: string]: unknown;
+            };
         };
         UpdateInstance: {
             name?: string;
             enabled?: boolean;
+            credentials?: {
+                [key: string]: unknown;
+            };
         };
         APIKey: {
             /** Format: uuid */

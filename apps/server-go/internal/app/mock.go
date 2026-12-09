@@ -44,6 +44,7 @@ func Mock(c config.Config) (server.Routes, func() error, error) {
 		}
 	}
 	storageService := storage.NewService(instances)
+	storageService.ConfigureCredentials(c.JWTSecret, func(string) bool { return true }, nil)
 	fileService := file.NewService(files, storageService, objects)
 	identityService := identity.NewService(keys)
 	if err = seedFiles(ctx, fileService, files); err != nil {

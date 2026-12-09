@@ -120,6 +120,8 @@ components:
           pattern: ^[A-Z][A-Z0-9_]{0,63}$
         enabled:
           type: boolean
+        configured:
+          type: boolean
         created_at: *a1
     APIKey:
       type: object
@@ -318,7 +320,6 @@ components:
         - name
         - provider
         - private_supported
-        - secret_ref
       properties:
         name:
           type: string
@@ -329,6 +330,10 @@ components:
           type: boolean
           description: 实例是否具备真实私有访问能力。mock 仅模拟此策略，真实接入时必须核验上游权限。
         secret_ref: *a3
+        credentials:
+          type: object
+          additionalProperties: true
+          description: 可选的内联存储源凭据（仅写入保存，不回传明文）。
     UpdateInstance:
       type: object
       additionalProperties: false
@@ -340,6 +345,9 @@ components:
           maxLength: 120
         enabled:
           type: boolean
+        credentials:
+          type: object
+          additionalProperties: true
       minProperties: 1
     CreateKey:
       type: object

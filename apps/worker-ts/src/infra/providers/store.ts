@@ -19,13 +19,17 @@ export class ProviderObjects implements ObjectStore {
   constructor(
     private secrets: SecretResolver,
     fetcher: Fetch = globalThis.fetch,
+    private decrypt?: (encoded: string) => Promise<string>,
   ) {
     this.fetcher = timedFetch(fetcher);
   }
-  private resolve(instance: Instance): Binding {
+  private async resolve(instance: Instance): Promise<Binding> {
     if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(instance.secretRef))
       throw storageError();
-    const raw = this.secrets(instance.secretRef);
+    const raw =
+      instance.credentialsEnc && this.decrypt
+        ? await this.decrypt(instance.credentialsEnc)
+        : this.secrets(instance.secretRef);
     if (!raw || raw.length > 16384) throw storageError();
     const value: unknown = JSON.parse(raw);
     switch (instance.provider) {
@@ -54,8 +58,8 @@ export class ProviderObjects implements ObjectStore {
         throw storageError();
     }
   }
-  private locate(instance: Instance, locator: Locator) {
-    const binding = this.resolve(instance);
+  private async locate(instance: Instance, locator: Locator) {
+    const binding = await this.resolve(instance);
     if (locator.objectKey.length > 16384) throw storageError();
     const remote = remoteLocator.parse(JSON.parse(locator.objectKey));
     if (
@@ -73,7 +77,7 @@ export class ProviderObjects implements ObjectStore {
   ) {
     try {
       objectID.parse(id);
-      const { adapter, target } = this.resolve(instance);
+      const { adapter, target } = await this.resolve(instance);
       const bytes = await readUpload(body);
       const key = await adapter.upload(id, bytes);
       if (!key) throw storageError();
@@ -98,7 +102,7 @@ export class ProviderObjects implements ObjectStore {
   }
   async download(instance: Instance, locator: Locator) {
     try {
-      const { adapter, key } = this.locate(instance, locator);
+      const { adapter, key } = await this.locate(instance, locator);
       return safeBody(await adapter.download(key));
     } catch {
       throw storageError();
@@ -107,7 +111,7 @@ export class ProviderObjects implements ObjectStore {
   async delete(instance: Instance, locator: Locator) {
     if (instance.provider === "telegram") return;
     try {
-      const { adapter, key } = this.locate(instance, locator);
+      const { adapter, key } = await this.locate(instance, locator);
       await adapter.delete(key);
     } catch {
       throw storageError();

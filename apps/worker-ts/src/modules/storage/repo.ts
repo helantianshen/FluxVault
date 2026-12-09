@@ -5,7 +5,7 @@ export interface InstanceRepository {
   createInstance(instance: Instance): Promise<void>;
   updateInstance(
     id: string,
-    input: { name?: string; enabled?: boolean },
+    input: { name?: string; enabled?: boolean; credentialsEnc?: string },
   ): Promise<Instance>;
   removeInstance(id: string): Promise<void>;
 }

@@ -15,7 +15,7 @@ type instanceRow struct {
 	Enabled, PrivateSupported int
 }
 
-const instanceColumns = `id AS ID,name AS Name,provider AS Provider,secret_ref AS SecretRef,private_supported AS PrivateSupported,enabled AS Enabled,created_at AS CreatedAt`
+const instanceColumns = `id AS ID,name AS Name,provider AS Provider,secret_ref AS SecretRef,credentials_enc AS CredentialsEnc,private_supported AS PrivateSupported,enabled AS Enabled,created_at AS CreatedAt`
 
 func decodeInstance(r instanceRow) storage.Instance {
 	r.Instance.Enabled = r.Enabled != 0
@@ -56,7 +56,7 @@ func (r *instanceRepository) FindInstance(ctx context.Context, id string) (stora
 
 // CreateInstance 只插入新实例，不覆盖已有配置
 func (r *instanceRepository) CreateInstance(ctx context.Context, i storage.Instance) error {
-	data, err := query[instanceRow](ctx, r.executor, "INSERT INTO storage_instances(id,name,provider,secret_ref,private_supported,enabled,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING "+instanceColumns, i.ID, i.Name, i.Provider, i.SecretRef, bit(i.PrivateSupported), bit(i.Enabled), timestamp(i.CreatedAt))
+	data, err := query[instanceRow](ctx, r.executor, "INSERT INTO storage_instances(id,name,provider,secret_ref,credentials_enc,private_supported,enabled,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING "+instanceColumns, i.ID, i.Name, i.Provider, i.SecretRef, i.CredentialsEnc, bit(i.PrivateSupported), bit(i.Enabled), timestamp(i.CreatedAt))
 	if err != nil {
 		return err
 	}
@@ -66,16 +66,19 @@ func (r *instanceRepository) CreateInstance(ctx context.Context, i storage.Insta
 	return nil
 }
 
-// UpdateInstance 仅更新明确提供的名称与启用状态
-func (r *instanceRepository) UpdateInstance(ctx context.Context, id string, name *string, enabled *bool) (storage.Instance, error) {
-	var n, e any
+// UpdateInstance 仅更新明确提供的名称、启用状态或加密凭据
+func (r *instanceRepository) UpdateInstance(ctx context.Context, id string, name *string, enabled *bool, credentialsEnc *string) (storage.Instance, error) {
+	var n, e, c any
 	if name != nil {
 		n = *name
 	}
 	if enabled != nil {
 		e = bit(*enabled)
 	}
-	data, err := query[instanceRow](ctx, r.executor, "UPDATE storage_instances SET name=COALESCE(?,name),enabled=COALESCE(?,enabled) WHERE id=? RETURNING "+instanceColumns, n, e, id)
+	if credentialsEnc != nil {
+		c = *credentialsEnc
+	}
+	data, err := query[instanceRow](ctx, r.executor, "UPDATE storage_instances SET name=COALESCE(?,name),enabled=COALESCE(?,enabled),credentials_enc=COALESCE(?,credentials_enc) WHERE id=? RETURNING "+instanceColumns, n, e, c, id)
 	if err != nil {
 		return storage.Instance{}, err
 	}

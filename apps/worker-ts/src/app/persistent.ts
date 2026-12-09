@@ -8,6 +8,7 @@ import { Instances } from "../modules/storage/service";
 import { Keys } from "../modules/identity/service";
 import { createApp } from "../server/app";
 import { createSDKObjects } from "./sdk";
+import { validateProviderConfig } from "../infra/providers/config";
 import type { Bindings } from "./mock";
 
 /** 使用原生 D1 绑定与真实 Provider，只在空管理员表中写入初始化摘要 */
@@ -58,11 +59,23 @@ export async function createPersistent(env: Bindings) {
   }
   auth.configurePairing(env.NODE_KEY ?? "", false);
   const instances = new Instances(repo);
+  instances.configureCredentials(
+    env.JWT_SECRET,
+    (ref) => {
+      const value = (env as unknown as Record<string, unknown>)[ref];
+      return typeof value === "string" && value.length > 0;
+    },
+    validateProviderConfig,
+  );
   return {
     app: createApp({
       preview: imagePreview,
       mode: "d1",
-      files: new Files(repo, instances, createSDKObjects({ ...env })),
+      files: new Files(
+        repo,
+        instances,
+        createSDKObjects({ ...env }, env.JWT_SECRET),
+      ),
       instances,
       keys: new Keys(repo),
       auth,

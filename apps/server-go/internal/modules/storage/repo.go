@@ -11,6 +11,6 @@ type Repository interface {
 	ListInstances(context.Context) ([]Instance, error)
 	FindInstance(context.Context, string) (Instance, error)
 	CreateInstance(context.Context, Instance) error
-	UpdateInstance(context.Context, string, *string, *bool) (Instance, error)
+	UpdateInstance(context.Context, string, *string, *bool, *string) (Instance, error)
 	RemoveInstance(context.Context, string) error
 }

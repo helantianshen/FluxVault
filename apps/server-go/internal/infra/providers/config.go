@@ -109,14 +109,53 @@ func decodeConfig(raw string, out any) error {
 	return nil
 }
 
-// resolve 解析实例引用的 Secret，校验对应配置后绑定真实适配器及目标身份
+// ValidateConfig 在创建或更新内联凭据时校验指定 Provider 的 JSON 结构与字段约束
+func ValidateConfig(provider string, raw []byte) error {
+	switch provider {
+	case "s3":
+		var c S3Config
+		if decodeConfig(string(raw), &c) != nil {
+			return storageError()
+		}
+		return c.Validate()
+	case "github":
+		var c GitHubConfig
+		if decodeConfig(string(raw), &c) != nil {
+			return storageError()
+		}
+		return c.Validate()
+	case "telegram":
+		var c TelegramConfig
+		if decodeConfig(string(raw), &c) != nil {
+			return storageError()
+		}
+		return c.Validate()
+	default:
+		return storageError()
+	}
+}
+
+// resolve 解析实例引用的 Secret 或解密内联凭据，校验对应配置后绑定真实适配器及目标身份
 func (s *Store) resolve(i storage.Instance) (binding, error) {
-	if s.secrets == nil || i.Validate() != nil {
+	if i.Validate() != nil {
 		return binding{}, storageError()
 	}
-	raw, ok := s.secrets(i.SecretRef)
-	if !ok {
-		return binding{}, storageError()
+	var raw string
+	if i.CredentialsEnc != "" && s.decrypt != nil {
+		plain, err := s.decrypt(i.CredentialsEnc)
+		if err != nil {
+			return binding{}, storageError()
+		}
+		raw = string(plain)
+	} else {
+		if s.secrets == nil {
+			return binding{}, storageError()
+		}
+		var ok bool
+		raw, ok = s.secrets(i.SecretRef)
+		if !ok {
+			return binding{}, storageError()
+		}
 	}
 	switch i.Provider {
 	case "s3":

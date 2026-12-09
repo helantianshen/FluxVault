@@ -82,6 +82,7 @@ import termios
 import time
 import tty
 import unicodedata
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, ProxyHandler, Request, urlopen
 
@@ -469,7 +470,17 @@ def apply(state, api, providers, restart=False, binary=None):
                     undo.append(lambda: run("systemctl", "disable", SERVICE))
                     run("systemctl", "enable", SERVICE)
         if state.get("panel"):
-            payload = state.get("defaults", {})
+            nodes = panel_nodes(state)
+            payload = dict(state.get("defaults", {}))
+            if nodes:
+                payload["nodes"] = nodes
+                payload["admin"] = nodes[0]["admin"]
+                if nodes[0].get("public"):
+                    payload["public"] = nodes[0]["public"]
+                else:
+                    payload.pop("public", None)
+            elif "nodes" in state:
+                payload = {}
             replace(undo, PANEL / "fluxvault-config.js", b"globalThis.FLUXVAULT_CONFIG = " + json_bytes(payload).rstrip() + b";\n")
         replace(undo, STATE, json_bytes(state), 0o600)
         if state.get("standalone"):
@@ -585,6 +596,28 @@ def defaults(admin="", public=""):
     if public:
         values["public"] = "same-origin" if public == "same-origin" else origin(public)
     return values
+
+
+def panel_nodes(state):
+    nodes = state.get("nodes")
+    if isinstance(nodes, list):
+        return list(nodes)
+    default = state.get("defaults", {})
+    if default.get("admin"):
+        return [{
+            "id": "default",
+            "name": "默认节点",
+            "admin": default["admin"],
+            "public": default.get("public", ""),
+        }]
+    return []
+
+
+def normalize_node_url(value):
+    value = value.strip()
+    if value == "same-origin" or value.startswith("same-host:"):
+        return value
+    return origin(value)
 
 
 def fresh_api(state):
@@ -881,24 +914,24 @@ def installed_parts(state):
 
 
 def summary(state):
-    source = state.get("download_source", {}).get("mode", "direct")
-    sources = {"direct": "官方直连", "fast": "默认加速", "custom": "自定义加速"}
-    lines = ["FluxVault", f"下载源：{sources.get(source, source)}"]
+    lines = ["FluxVault"]
     versions = state.get("versions", {})
+    if state.get("panel"):
+        running = not state.get("panel_paused") and active(PANEL_SERVICE if state.get("standalone") else "nginx")
+        lines.append(f"面板 {versions.get('panel', '本地构建')} · {'运行中' if running else '已停止'}")
     if state.get("api"):
         api = load(API)
         lines.extend([
             f"API {versions.get('api', '本地构建')} · {'运行中' if active(SERVICE) else '已停止'}",
-            f"管理 API：{display_origin(state, state['api']['admin'])}",
-            f"公开 API：{display_origin(state, state['api']['public'])}",
             f"数据库：{'SQLite' if api['mode'] == 'sqlite' else 'Cloudflare D1'}",
             f"单文件上传上限：{api_upload_mib(api)} MiB",
         ])
     if state.get("panel"):
-        running = not state.get("panel_paused") and active(PANEL_SERVICE if state.get("standalone") else "nginx")
+        lines.append(f"面板地址：{display_origin(state, state['panel'])}")
+    if state.get("api"):
         lines.extend([
-            f"面板 {versions.get('panel', '本地构建')} · {'运行中' if running else '已停止'}",
-            f"面板地址：{display_origin(state, state['panel'])}",
+            f"管理 API：{display_origin(state, state['api']['admin'])}",
+            f"公开 API：{display_origin(state, state['api']['public'])}",
         ])
 
     def width(line):
@@ -975,6 +1008,13 @@ def run_submenu(entries):
     return None
 
 
+def node_settings_menu(state):
+    return run_submenu([
+        ("添加节点", ("node", "add")),
+        ("删除节点", ("node", "remove")),
+    ])
+
+
 def panel_settings_menu(state):
     entries = []
     if state.get("standalone") and state.get("panel"):
@@ -982,13 +1022,7 @@ def panel_settings_menu(state):
     if state.get("entry_port"):
         entries.append(("修改对外端口", ("port",)))
     if state.get("panel"):
-        def default_api():
-            prior = state.get("defaults", {})
-            admin = ask("默认管理 API 地址", prior.get("admin", ""))
-            public = ask("默认公开 API 地址", prior.get("public", ""))
-            return ("panel", "--admin", admin, "--public", public)
-
-        entries.append(("默认 API 地址", default_api))
+        entries.append(("设置节点", lambda: node_settings_menu(state)))
         if not state.get("standalone"):
             entries.append(("面板站点地址和证书", lambda: site_command(state, "panel")))
     return run_submenu(entries)
@@ -999,37 +1033,47 @@ def api_settings_menu(state):
     if state.get("standalone"):
         entries.append(("修改 API 端口", ("port", "api")))
     entries.extend([
-        ("允许的面板来源（allowed_origin）", ("origin",)),
-        ("生成／重置节点 API Key", ("node-key", "--reset")),
+        ("设置面板来源", ("origin",)),
+        ("重置 API Key", ("node-key", "--reset")),
         ("重置管理员密码", ("admin", "--reset-password")),
-        ("上传大小", ("upload-size",)),
-        ("存储凭据", ("config", "providers")),
+        ("设置上传大小", ("upload-size",)),
         ("Telegram 配置", ("telegram",)),
+        ("编辑存储凭据", ("config", "providers")),
+        ("编辑 API 配置", ("config", "api")),
     ])
     if not state.get("standalone"):
         entries.append(("API 对外地址和证书", lambda: site_command(state, "api")))
-    entries.append(("编辑完整 API 配置", ("config", "api")))
     return run_submenu(entries)
 
 
-def config_menu(state):
-    groups = []
-    if state.get("panel") or state.get("entry_port"):
-        groups.append(("面板设置", lambda: panel_settings_menu(state)))
+def query_or_settings_menu(state):
+    entries = []
     if state.get("api"):
-        groups.append(("API 设置", lambda: api_settings_menu(state)))
-    if len(groups) == 1:
-        return groups[0][1]()
-    return run_submenu(groups)
+        entries.extend([
+            ("查询管理员账号", (("admin",), True)),
+            ("查看 API Key", (("api-keys",), True)),
+        ])
+    if state.get("panel") or state.get("entry_port"):
+        entries.append(("面板设置", lambda: (panel_settings_menu(state), False)))
+    if state.get("api"):
+        entries.append(("API 设置", lambda: (api_settings_menu(state), False)))
+    for index, (label, _) in enumerate(entries, 1):
+        print(f"{index} {label}")
+    print("0 返回")
+    choice = ask("选择", "0")
+    for index, (_, action) in enumerate(entries, 1):
+        if choice == str(index):
+            return action() if callable(action) else action
+    return None, False
 
 
 def menu(parser):
     while STATE.is_file():
         state = load(STATE)
         summary(state)
-        print("\n1 查看账号与密钥")
-        print("2 更新\n3 启停\n4 重启／重载")
-        print("5 修改设置\n6 日志\n7 卸载\n0 退出")
+        print("\n1 更新")
+        print("2 启停\n3 重启／重载")
+        print("4 查询 / 设置\n5 日志\n6 卸载\n0 退出")
         try:
             choice = ask("选择", "0")
             if choice == "0":
@@ -1037,9 +1081,6 @@ def menu(parser):
             command = None
             pause = False
             if choice == "1":
-                command = view_menu(state)
-                pause = command is not None
-            elif choice == "2":
                 part = choose_component(state, True)
                 if part:
                     current_source = state.get("download_source", {"mode": "direct"})
@@ -1048,19 +1089,19 @@ def menu(parser):
                         state["download_source"] = chosen_source
                         atomic(STATE, json_bytes(state), 0o600)
                     command = ("update", part)
-            elif choice in ("6", "7"):
-                part = choose_component(state, choice != "6")
+            elif choice in ("5", "6"):
+                part = choose_component(state, choice != "5")
                 if part:
-                    command = ({"6": "logs", "7": "uninstall"}[choice], part)
-            elif choice in ("3", "4"):
+                    command = ({"5": "logs", "6": "uninstall"}[choice], part)
+            elif choice in ("2", "3"):
                 part = choose_component(state)
                 if part == "api":
-                    command = ("restart" if choice == "4" else "stop" if active(SERVICE) else "start",)
+                    command = ("restart" if choice == "3" else "stop" if active(SERVICE) else "start",)
                 elif part == "panel":
-                    command = ("reload" if choice == "4" else
+                    command = ("reload" if choice == "3" else
                                "panel-start" if state.get("panel_paused") or not active(PANEL_SERVICE if state.get("standalone") else "nginx") else "panel-stop",)
-            elif choice == "5":
-                command = config_menu(state)
+            elif choice == "4":
+                command, pause = query_or_settings_menu(state)
             if command:
                 dispatch(parser.parse_args(command), parser)
                 if pause and sys.stdin.isatty():
@@ -1181,14 +1222,93 @@ def manage(args, state):
             raise RuntimeError("面板尚未安装。")
         state["panel_paused"] = action == "panel-stop"
         apply(state, api, providers)
+    elif action == "node":
+        if not state.get("panel"):
+            raise RuntimeError("面板尚未安装。")
+        nodes = panel_nodes(state)
+        subaction = args.subaction
+        if subaction == "list":
+            if not nodes:
+                print("当前未配置任何节点。")
+                return
+            for idx, item in enumerate(nodes, 1):
+                pub = f" / 公开：{item['public']}" if item.get("public") else ""
+                print(f"{idx} （{item.get('name', '节点')} · {item['admin']}{pub}）")
+        elif subaction == "add":
+            name = (args.name if args.name is not None else ask("节点名称", f"节点 {len(nodes) + 1}")).strip() or f"节点 {len(nodes) + 1}"
+            admin_addr = normalize_node_url(args.admin if args.admin is not None else ask("管理 API 地址（如 https://api.example.com）"))
+            public_raw = args.public if args.public is not None else ask("公开 API 地址（可选，默认同管理 API）", admin_addr)
+            public_addr = normalize_node_url(public_raw) if public_raw.strip() else ""
+            pair_key = args.key if args.key is not None else (masked_password("节点 API Key（用于校验连接，可选，空白回车跳过）") if sys.stdin.isatty() else "")
+            if pair_key.strip():
+                req = Request(
+                    f"{admin_addr}/admin/v1/auth/pair/status",
+                    data=json_bytes({"api_key": pair_key.strip()}),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    with urlopen(req, timeout=8) as resp:
+                        pair_info = json.loads(resp.read().decode("utf-8"))
+                except HTTPError as err:
+                    body = err.read().decode("utf-8", errors="ignore")
+                    raise RuntimeError(f"节点 API Key 校验失败（HTTP {err.code}）：{body or err.reason}") from err
+                except OSError as err:
+                    raise RuntimeError(f"无法连接目标节点 {admin_addr}：{err}") from err
+                status_text = f"已初始化（管理员：{pair_info.get('username', 'admin')}）" if pair_info.get("initialized") else "未初始化（待首次创建管理员）"
+                print(f"API Key 校验通过，节点状态：{status_text}")
+            node_id = "default" if not nodes else f"node-{secrets.token_hex(4)}"
+            nodes.append({
+                "id": node_id,
+                "name": name,
+                "admin": admin_addr,
+                "public": public_addr,
+            })
+            state["nodes"] = nodes
+            state["defaults"] = defaults(nodes[0]["admin"], nodes[0].get("public", ""))
+            apply(state, api, providers)
+            print(f"节点已添加：{name}（{admin_addr}）")
+        elif subaction == "remove":
+            if not nodes:
+                print("当前没有可删除的节点。")
+                return
+            for idx, item in enumerate(nodes, 1):
+                pub = f" / 公开：{item['public']}" if item.get("public") else ""
+                print(f"{idx} （{item.get('name', '节点')} · {item['admin']}{pub}）")
+            raw_idx = str(args.index) if args.index is not None else ask("输入删除的序号")
+            if not raw_idx.isdigit() or not (1 <= int(raw_idx) <= len(nodes)):
+                raise ValueError("无效的节点序号。")
+            target_idx = int(raw_idx) - 1
+            target = nodes[target_idx]
+            pub = f" / 公开：{target['public']}" if target.get("public") else ""
+            print("是否确认删除")
+            print(f"{raw_idx} （{target.get('name', '节点')} · {target['admin']}{pub}）")
+            confirm = "y" if args.index is not None else ask("y/n", "n").strip().lower()
+            if confirm not in ("y", "yes"):
+                print("已取消。")
+                return
+            del nodes[target_idx]
+            state["nodes"] = nodes
+            state["defaults"] = defaults(nodes[0]["admin"], nodes[0].get("public", "")) if nodes else {}
+            apply(state, api, providers)
+            print(f"已删除节点：{target.get('name', '节点')}")
     elif action == "panel":
         if not state.get("panel"):
             raise RuntimeError("面板尚未安装。")
         prior = state.get("defaults", {})
-        state["defaults"] = defaults(
+        new_defaults = defaults(
             args.admin if args.admin is not None else prior.get("admin", ""),
             args.public if args.public is not None else prior.get("public", ""),
         )
+        state["defaults"] = new_defaults
+        nodes = panel_nodes(state)
+        if new_defaults.get("admin"):
+            if nodes:
+                nodes[0]["admin"] = new_defaults["admin"]
+                nodes[0]["public"] = new_defaults.get("public", "")
+            else:
+                nodes = [{"id": "default", "name": "默认节点", "admin": new_defaults["admin"], "public": new_defaults.get("public", "")}]
+            state["nodes"] = nodes
         apply(state, api, providers)
     elif action == "port":
         if state.get("standalone"):
@@ -1353,7 +1473,7 @@ def manage(args, state):
         if not api:
             raise RuntimeError("API 尚未安装。")
         prior = providers.get(args.ref, {})
-        token = ask_secret("Telegram Bot Token（直接回车保留已有 Token）").strip() or prior.get("bot_token", "")
+        token = ask_secret("Telegram Bot Token（空白回车不变）").strip() or prior.get("bot_token", "")
         chat = ask("Telegram Chat ID", prior.get("chat_id", "")).strip()
         if not re.fullmatch(r"[1-9][0-9]*:[A-Za-z0-9_-]+", token) or not re.fullmatch(r"-?[1-9][0-9]*", chat):
             raise ValueError("Bot Token 或数字 Chat ID 的格式无效。")
@@ -1389,7 +1509,7 @@ def main():
         return
     parser = argparse.ArgumentParser(prog="fluxvault", description="安装和管理 Linux 上的 FluxVault API、面板与网关。")
     public_commands = ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop",
-                       "logs", "config", "admin", "api-keys", "node-key", "origin", "panel", "port", "upload-size", "site", "telegram", "update", "source", "uninstall")
+                       "logs", "config", "admin", "api-keys", "node-key", "origin", "node", "panel", "port", "upload-size", "site", "telegram", "update", "source", "uninstall")
     sub = parser.add_subparsers(dest="action", metavar="{" + ",".join(public_commands) + "}")
     for name in ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop"):
         sub.add_parser(name)
@@ -1401,6 +1521,16 @@ def main():
     panel = sub.add_parser("panel", help="设置面板默认 API 地址")
     panel.add_argument("--admin")
     panel.add_argument("--public")
+    node_cmd = sub.add_parser("node", help="管理面板连接的 API 节点列表")
+    node_sub = node_cmd.add_subparsers(dest="subaction", required=True)
+    node_sub.add_parser("list", help="列出当前面板配置的节点")
+    node_add = node_sub.add_parser("add", help="添加 API 节点")
+    node_add.add_argument("--name")
+    node_add.add_argument("--admin")
+    node_add.add_argument("--public")
+    node_add.add_argument("--key")
+    node_rm = node_sub.add_parser("remove", help="删除 API 节点")
+    node_rm.add_argument("index", nargs="?", type=int)
     ports = sub.add_parser("port", help="修改本机对外端口")
     ports.add_argument("part", nargs="?", choices=("api", "panel"))
     admin = sub.add_parser("admin", help="查看初始管理员账号或重置密码")

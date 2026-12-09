@@ -49,6 +49,7 @@ export async function createMock(env: Bindings) {
       createdAt: now,
     });
   const instances = new Instances(repo);
+  instances.configureCredentials(env.JWT_SECRET, () => true);
   const files = new Files(repo, instances, objects);
   await seedFiles(files, repo);
   const auth = await AdminAuth.create(

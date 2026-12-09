@@ -6,7 +6,7 @@ type Row = Omit<Instance, "enabled" | "privateSupported"> & {
   enabled: number;
   privateSupported: number;
 };
-const columns = `id,name,provider,secret_ref AS secretRef,private_supported AS privateSupported,enabled,created_at AS createdAt`;
+const columns = `id,name,provider,secret_ref AS secretRef,credentials_enc AS credentialsEnc,private_supported AS privateSupported,enabled,created_at AS createdAt`;
 function decode(r: Row): Instance {
   return { ...r, enabled: !!r.enabled, privateSupported: !!r.privateSupported };
 }
@@ -30,11 +30,12 @@ export function instancesRepository(db: Database): InstanceRepository {
     },
     async createInstance(i) {
       const rows = await db.query<Row>(
-        `INSERT INTO storage_instances(id,name,provider,secret_ref,private_supported,enabled,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING ${columns}`,
+        `INSERT INTO storage_instances(id,name,provider,secret_ref,credentials_enc,private_supported,enabled,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING ${columns}`,
         i.id,
         i.name,
         i.provider,
         i.secretRef,
+        i.credentialsEnc ?? "",
         Number(i.privateSupported),
         Number(i.enabled),
         i.createdAt,
@@ -43,9 +44,10 @@ export function instancesRepository(db: Database): InstanceRepository {
     },
     async updateInstance(id, input) {
       const rows = await db.query<Row>(
-        `UPDATE storage_instances SET name=COALESCE(?,name),enabled=COALESCE(?,enabled) WHERE id=? RETURNING ${columns}`,
+        `UPDATE storage_instances SET name=COALESCE(?,name),enabled=COALESCE(?,enabled),credentials_enc=COALESCE(?,credentials_enc) WHERE id=? RETURNING ${columns}`,
         input.name ?? null,
         input.enabled === undefined ? null : Number(input.enabled),
+        input.credentialsEnc ?? null,
         id,
       );
       if (!rows[0]) throw notFound();

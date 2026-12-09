@@ -70,8 +70,8 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 ### 云端 Bot API
 
 1. 在 Telegram 创建 Bot 或使用现有 Bot。把它加入要存文件的频道或群组，给它发文件的权限，准备 Bot Token 和数字 Chat ID。
-2. Linux 上运行 `sudo fluxvault telegram`，填写这两项，选择「Telegram 云端 Bot API」。Windows 在 API 进程的环境中设置 `TG_ARCHIVE`，Worker 将同名值写成 Secret。字段为 `bot_token` 和 `chat_id`。 [凭据格式](config/provider-secrets.example.json)
-3. 在面板打开「存储实例 → 添加实例」，存储源选 Telegram，`Secret 引用` 填 `TG_ARCHIVE`。上传文件时选择该实例。Go API 若仍使用默认的 8 MiB，可运行 `sudo fluxvault upload-size 20`。
+2. 既可直接在管理台进入「API 节点 → 管理存储实例 → 添加存储实例」选择 Telegram 并填写 Bot Token 与 Chat ID（加密保存在节点数据库）；也可在 Linux 上运行 `sudo fluxvault telegram`（选择「Telegram 云端 Bot API」）、Windows 在 API 进程环境中设置 `TG_ARCHIVE`、Worker 写入同名 Secret，再使用环境变量 `Secret 引用` 接入。 [凭据格式](config/provider-secrets.example.json)
+3. Go API 若仍使用默认的 8 MiB，可运行 `sudo fluxvault upload-size 20`。
 
 ### 自托管 Bot API（大文件）
 
@@ -81,7 +81,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 
 ## 全局管理命令
 
-安装后可在任意目录运行 `sudo fluxvault`，root 用户直接运行 `fluxvault`。菜单可更新、启停、重启、修改配置、查看日志和卸载。通过「修改设置 → 上传大小」调整单文件限制，通过「修改设置 → 下载源」切换直连、默认加速或自定义加速。自定义前缀使用 HTTPS 并以 `/` 结尾。
+安装后可在任意目录运行 `sudo fluxvault`，root 用户直接运行 `fluxvault`。菜单可更新（支持在更新前选择直连、默认加速或自定义加速下载源）、启停、重启、查询 / 设置（含面板设置与 API 设置分组）、查看日志和卸载。面板接入的 API 节点列表由「查询 / 设置 → 面板设置 → 设置节点」或 `fluxvault node` 命令统一配置，面板内不再单独增删节点。自定义下载源前缀使用 HTTPS 并以 `/` 结尾。
 
 运行 `fluxvault --help` 查看命令，运行 `fluxvault <子命令> --help` 查看参数。下表以 root 终端为例，普通用户执行管理操作时加 `sudo`。
 
@@ -101,7 +101,10 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 | `fluxvault logs api [-f]` / `fluxvault logs panel [-f]` | 查看 API 或面板日志，加 `-f` 持续跟踪 |
 | `fluxvault config api` / `fluxvault config providers` | 编辑并应用 API 配置或存储凭据 |
 | `fluxvault admin` / `fluxvault admin --reset-password` | 查看初始管理员用户名或重置密码 |
-| `fluxvault api-keys` | 查看 API Key 的名称、前缀、权限及状态。完整密钥在创建或轮换时显示 |
+| `fluxvault api-keys` | 查看节点连接 API Key（`node_key`，缺失时自动生成）及公开 API Key 元数据 |
+| `fluxvault node-key [--reset]` | 查看或重新生成节点连接 API Key（`node_key`） |
+| `fluxvault origin [地址]` | 设置允许访问 API 的面板来源（`allowed_origin`） |
+| `fluxvault node {list\|add\|remove}` | 查看、添加或删除面板接入的 API 节点列表 |
 | `fluxvault telegram [--ref 名称]` | 配置 Bot Token、Chat ID 和 Bot API 模式，默认引用 `TG_ARCHIVE` |
 | `fluxvault panel [--admin 地址] [--public 地址]` | 设置面板默认的管理 API 和公开 API 地址 |
 | `fluxvault site panel 地址 [--cert 证书 --key 私钥]` | 修改面板站点地址和证书 |

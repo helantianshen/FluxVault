@@ -24,11 +24,12 @@ type InstanceDTO struct {
 	PrivateSupported bool      `json:"private_supported"`
 	SecretRef        string    `json:"secret_ref"`
 	Enabled          bool      `json:"enabled"`
+	Configured       bool      `json:"configured"`
 	CreatedAt        time.Time `json:"created_at"`
 }
 
-// instanceDTO 映射实例配置视图，仅公开 Secret 名称而非凭据
-func instanceDTO(i Instance) InstanceDTO {
+// instanceDTO 映射实例配置视图，仅公开 Secret 名称及配置状态而非凭据
+func instanceDTO(i Instance, configured bool) InstanceDTO {
 	return InstanceDTO{
 		ID:               i.ID,
 		Name:             i.Name,
@@ -36,6 +37,7 @@ func instanceDTO(i Instance) InstanceDTO {
 		PrivateSupported: i.PrivateSupported,
 		SecretRef:        i.SecretRef,
 		Enabled:          i.Enabled,
+		Configured:       configured,
 		CreatedAt:        i.CreatedAt,
 	}
 }
@@ -54,17 +56,18 @@ func (h *Handler) List(c *gin.Context) {
 	}
 	result := []InstanceDTO{}
 	for _, i := range items {
-		result = append(result, instanceDTO(i))
+		result = append(result, instanceDTO(i, h.service.IsConfigured(i)))
 	}
 	c.JSON(200, instanceListResponse{Items: result})
 }
 
 // CreateRequest 承载新实例配置，私有能力必须显式提供
 type CreateRequest struct {
-	Name             string `json:"name"`
-	Provider         string `json:"provider"`
-	SecretRef        string `json:"secret_ref"`
-	PrivateSupported *bool  `json:"private_supported"`
+	Name             string         `json:"name"`
+	Provider         string         `json:"provider"`
+	SecretRef        string         `json:"secret_ref"`
+	PrivateSupported *bool          `json:"private_supported"`
+	Credentials      map[string]any `json:"credentials"`
 }
 
 // Create 解析并校验实例创建请求，调用业务服务保存配置
@@ -78,18 +81,25 @@ func (h *Handler) Create(c *gin.Context) {
 		httpx.Error(c, ErrPrivateCapability)
 		return
 	}
-	i, err := h.service.Create(c.Request.Context(), CreateInput{Name: input.Name, Provider: input.Provider, SecretRef: input.SecretRef, PrivateSupported: *input.PrivateSupported})
+	i, err := h.service.Create(c.Request.Context(), CreateInput{
+		Name:             input.Name,
+		Provider:         input.Provider,
+		SecretRef:        input.SecretRef,
+		PrivateSupported: *input.PrivateSupported,
+		Credentials:      input.Credentials,
+	})
 	if err != nil {
 		httpx.Error(c, err)
 		return
 	}
-	c.JSON(201, instanceDTO(i))
+	c.JSON(201, instanceDTO(i, h.service.IsConfigured(i)))
 }
 
-// UpdateRequest 仅允许更新名称和启用状态，nil 表示未提供
+// UpdateRequest 允许更新名称、启用状态或内联凭据，nil 表示未提供
 type UpdateRequest struct {
-	Name    *string `json:"name"`
-	Enabled *bool   `json:"enabled"`
+	Name        *string        `json:"name"`
+	Enabled     *bool          `json:"enabled"`
+	Credentials map[string]any `json:"credentials"`
 }
 
 // Update 解析实例更新字段并返回更新后的安全视图
@@ -99,12 +109,12 @@ func (h *Handler) Update(c *gin.Context) {
 	if !httpx.Decode(c, &input) {
 		return
 	}
-	i, err := h.service.Update(c.Request.Context(), c.Param("id"), input.Name, input.Enabled)
+	i, err := h.service.Update(c.Request.Context(), c.Param("id"), input.Name, input.Enabled, input.Credentials)
 	if err != nil {
 		httpx.Error(c, err)
 		return
 	}
-	c.JSON(200, instanceDTO(i))
+	c.JSON(200, instanceDTO(i, h.service.IsConfigured(i)))
 }
 
 // Delete 删除未被引用的实例，成功返回无正文响应

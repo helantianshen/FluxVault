@@ -16,6 +16,7 @@ import (
 // Store 按实例配置分派 SDK 操作，并隐藏远端凭据和错误详情
 type Store struct {
 	secrets  SecretResolver
+	decrypt  func(string) ([]byte, error)
 	http     *http.Client
 	maxBytes int64
 }
@@ -24,11 +25,16 @@ var _ file.ObjectStore = (*Store)(nil)
 
 // New creates the client for provider requests and disables automatic redirects.
 func New(secrets SecretResolver, maxBytes int64, transferTimeout time.Duration) *Store {
+	return NewWithDecrypt(secrets, nil, maxBytes, transferTimeout)
+}
+
+// NewWithDecrypt 构造同时支持环境 Secret 与内联加密凭据解密的对象存储客户端
+func NewWithDecrypt(secrets SecretResolver, decrypt func(string) ([]byte, error), maxBytes int64, transferTimeout time.Duration) *Store {
 	c := http.Client{Timeout: transferTimeout}
 	c.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	return &Store{secrets: secrets, http: &c, maxBytes: maxBytes}
+	return &Store{secrets: secrets, decrypt: decrypt, http: &c, maxBytes: maxBytes}
 }
 
 // storageError 返回不包含远端 URL、签名或凭据的统一存储错误

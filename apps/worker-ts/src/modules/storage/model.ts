@@ -5,6 +5,7 @@ export interface Instance {
   provider: Provider;
   privateSupported: boolean;
   secretRef: string;
+  credentialsEnc?: string;
   enabled: boolean;
   createdAt: string;
 }
@@ -15,6 +16,7 @@ export interface Locator {
 export interface CreateInstance {
   name: string;
   provider: Provider;
-  secretRef: string;
+  secretRef?: string;
   privateSupported: boolean;
+  credentials?: Record<string, unknown>;
 }

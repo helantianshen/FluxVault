@@ -8,9 +8,15 @@ import (
 	"fluxvault/server-go/internal/config"
 	"fluxvault/server-go/internal/infra/providers"
 	"fluxvault/server-go/internal/modules/file"
+	"fluxvault/server-go/internal/modules/storage"
 )
 
-// SDKObjects 构造从环境变量解析 Secret 的对象适配器，构造时不发送网络请求
+// SDKObjects 构造从环境变量或加密内联凭据解析 Secret 的对象适配器，构造时不发送网络请求
 func SDKObjects(c config.Config) file.ObjectStore {
-	return providers.New(os.LookupEnv, c.UploadBytes(), c.TransferTimeout())
+	return providers.NewWithDecrypt(
+		os.LookupEnv,
+		func(enc string) ([]byte, error) { return storage.DecryptCredentials(c.JWTSecret, enc) },
+		c.UploadBytes(),
+		c.TransferTimeout(),
+	)
 }

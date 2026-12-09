@@ -21,11 +21,14 @@ export function instancesRepository(state: MemoryState): InstanceRepository {
     },
     async updateInstance(
       id: string,
-      input: { name?: string; enabled?: boolean },
+      input: { name?: string; enabled?: boolean; credentialsEnc?: string },
     ) {
       const i = state.instances.get(id);
       if (!i) throw notFound();
-      Object.assign(i, input);
+      if (input.name !== undefined) i.name = input.name;
+      if (input.enabled !== undefined) i.enabled = input.enabled;
+      if (input.credentialsEnc !== undefined)
+        i.credentialsEnc = input.credentialsEnc;
       return structuredClone(i);
     },
     async removeInstance(id: string) {
