@@ -21,10 +21,17 @@ const schema = z.object({
 });
 
 export function LoginPage() {
-  const { client, login, connection, changeConnection, setPanelCredentials } =
-    useAuth();
+  const {
+    client,
+    login,
+    connection,
+    nodes,
+    changeConnection,
+    setPanelCredentials,
+  } = useAuth();
+  const hasConfiguredNode = nodes.some((n) => n.builtin);
   const [step, setStep] = useState<"connect" | "setup" | "login">(
-    connection.admin ? "login" : "connect",
+    connection.admin || hasConfiguredNode ? "login" : "connect",
   );
   const [adminUrl, setAdminUrl] = useState(connection.admin);
   const [publicUrl, setPublicUrl] = useState(connection.public);
@@ -41,7 +48,12 @@ export function LoginPage() {
     defaultValues: { username: "admin", password: "" },
   });
 
-  const activeStep = !connection.admin ? "connect" : step;
+  const activeStep =
+    !connection.admin && !hasConfiguredNode
+      ? "connect"
+      : hasConfiguredNode && step === "connect"
+        ? "login"
+        : step;
 
   useEffect(() => {
     if (!connection.admin || step !== "login") return;
@@ -58,10 +70,12 @@ export function LoginPage() {
       setAdminUrl(connection.admin);
       setPublicUrl(connection.public);
       setError(errorMessage(cause));
-      setStep("connect");
+      if (!hasConfiguredNode) {
+        setStep("connect");
+      }
     });
     return () => controller.abort();
-  }, [connection.admin, connection.public, step]);
+  }, [connection.admin, connection.public, step, hasConfiguredNode]);
 
   async function handleConnect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -87,8 +101,9 @@ export function LoginPage() {
     } catch (cause) {
       const message = errorMessage(cause);
       if (
-        message.includes("无法连接管理 API") ||
-        message.includes("未返回 FluxVault")
+        !hasConfiguredNode &&
+        (message.includes("无法连接管理 API") ||
+          message.includes("未返回 FluxVault"))
       ) {
         setAdminUrl(connection.admin);
         setPublicUrl(connection.public);
@@ -137,8 +152,9 @@ export function LoginPage() {
     } catch (cause) {
       const message = errorMessage(cause);
       if (
-        message.includes("无法连接管理 API") ||
-        message.includes("未返回 FluxVault")
+        !hasConfiguredNode &&
+        (message.includes("无法连接管理 API") ||
+          message.includes("未返回 FluxVault"))
       ) {
         setAdminUrl(connection.admin);
         setPublicUrl(connection.public);
@@ -167,8 +183,9 @@ export function LoginPage() {
     } catch (cause) {
       const message = errorMessage(cause);
       if (
-        message.includes("无法连接管理 API") ||
-        message.includes("未返回 FluxVault")
+        !hasConfiguredNode &&
+        (message.includes("无法连接管理 API") ||
+          message.includes("未返回 FluxVault"))
       ) {
         setAdminUrl(connection.admin);
         setPublicUrl(connection.public);

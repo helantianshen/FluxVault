@@ -5,9 +5,9 @@ import {
   Trash2,
   RotateCw,
   Copy,
-  ExternalLink,
   ArrowRightLeft,
   FolderInput,
+  Share2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "../../components/ui/button";
@@ -33,7 +33,7 @@ import {
 } from "./public-link";
 import { useAuth, type ConnectedNode } from "../auth/auth";
 
-type LinkTab = "share" | "url" | "html" | "markdown" | "bbcode";
+type LinkTab = "url" | "html" | "markdown" | "bbcode";
 type LinkQuality = "preview" | "original";
 const linkQualityKey = "fluxvault.link-quality";
 
@@ -54,12 +54,14 @@ export function FileDetails({
   node,
   client: overrideClient,
   onDeleted,
+  onShare,
 }: {
   file: VaultFile;
   instance?: Instance;
   node?: ApiNode;
   client?: ApiClient;
   onDeleted: () => void;
+  onShare?: () => void;
 }) {
   const {
     client: activeClient,
@@ -74,15 +76,12 @@ export function FileDetails({
   const previewLink = publicImageLink(file, publicOrigin);
   const shortDownload = publicLink && shortPublicLink(file, publicLink);
   const shortPreview = previewLink && shortPublicLink(file, previewLink, "p");
-  const imageShareLink = previewLink && shortPublicLink(file, previewLink, "i");
   const cache = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const [migrateOpen, setMigrateOpen] = useState(false);
   const [moveFolderOpen, setMoveFolderOpen] = useState(false);
   const [linkQuality, setLinkQuality] = useState<LinkQuality>(loadLinkQuality);
-  const [linkTab, setLinkTab] = useState<LinkTab>(
-    imageShareLink ? "share" : "url",
-  );
+  const [linkTab, setLinkTab] = useState<LinkTab>("url");
 
   const remove = useMutation({
     mutationFn: () => client.request(`/files/${file.id}`, { method: "DELETE" }),
@@ -133,9 +132,6 @@ export function FileDetails({
       : originalUrl || previewUrl;
   const tabItems: Array<{ id: LinkTab; label: string; value: string }> = [];
   if (primaryUrl) {
-    if (imageShareLink) {
-      tabItems.push({ id: "share", label: "分享页", value: imageShareLink });
-    }
     tabItems.push({ id: "url", label: "URL", value: primaryUrl });
     tabItems.push({
       id: "html",
@@ -330,25 +326,18 @@ export function FileDetails({
       )}
 
       <div className="detail-actions">
-        {imageShareLink ? (
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() =>
-              window.open(imageShareLink, "_blank", "noopener,noreferrer")
-            }
-          >
-            <ExternalLink />
-            新窗口打开
-          </Button>
-        ) : (
-          <Button
-            variant="secondary"
-            disabled={file.state !== "ready" || download.isPending}
-            onClick={() => download.mutate()}
-          >
-            <Download />
-            {download.isPending ? "下载中…" : "下载文件"}
+        <Button
+          variant="secondary"
+          disabled={file.state !== "ready" || download.isPending}
+          onClick={() => download.mutate()}
+        >
+          <Download />
+          {download.isPending ? "下载中…" : "下载文件"}
+        </Button>
+        {onShare && file.state === "ready" && file.visibility === "public" && (
+          <Button type="button" variant="secondary" onClick={onShare}>
+            <Share2 />
+            分享
           </Button>
         )}
         {file.state === "ready" && (

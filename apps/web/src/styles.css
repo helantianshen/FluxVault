@@ -607,9 +607,28 @@ tbody tr.selected {
   color: #498476;
 }
 .file-thumbnail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   width: 32px;
   height: 36px;
+}
+.file-folder-icon {
+  color: var(--accent);
+}
+.file-view-large .file-folder-icon {
+  background: var(--surface-subtle);
+  border-radius: 8px;
+}
+.file-view-large .file-folder-icon svg {
+  width: 34px;
+  height: 34px;
+}
+.is-drop-target {
+  outline: 2px dashed var(--accent) !important;
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent) !important;
 }
 .file-thumbnail img {
   width: 100%;

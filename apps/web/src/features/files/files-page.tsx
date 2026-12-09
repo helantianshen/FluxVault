@@ -124,6 +124,8 @@ export function FilesPage() {
   );
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [pasting, setPasting] = useState(false);
+  const [dragFiles, setDragFiles] = useState<MultiFileItem[]>([]);
+  const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
   const [deletingFolder, setDeletingFolder] = useState<MultiFolderItem | null>(
     null,
   );
@@ -336,6 +338,43 @@ export function FilesPage() {
     toast.success(
       `已剪切文件夹「${folder.folder.name}」，在目标位置右键粘贴即可移动`,
     );
+  }
+
+  async function moveDraggedFilesToFolder(
+    targetNodeId: string,
+    targetFolderId: string | null,
+  ) {
+    if (dragFiles.length === 0) return;
+    const sources = dragFiles;
+    setDragFiles([]);
+    setDropTargetKey(null);
+    let moved = 0;
+    let skipped = 0;
+    try {
+      for (const item of sources) {
+        if (
+          item.node.id !== targetNodeId ||
+          (item.file.folder_id ?? null) === targetFolderId
+        ) {
+          skipped++;
+          continue;
+        }
+        await item.client.json<VaultFile>(`/files/${item.file.id}`, "PATCH", {
+          folder_id: targetFolderId,
+        });
+        moved++;
+      }
+      if (moved > 0) {
+        toast.success(
+          skipped > 0
+            ? `已移动 ${moved} 个文件（跳过 ${skipped} 项）`
+            : `已移动 ${moved} 个文件`,
+        );
+        refreshFiles();
+      }
+    } catch (cause) {
+      toast.error(`移动失败：${errorMessage(cause)}`);
+    }
   }
 
   async function pasteInto(
@@ -778,9 +817,22 @@ export function FilesPage() {
         <nav className="folder-breadcrumbs" aria-label="文件夹路径">
           <button
             type="button"
+            className={dropTargetKey === "root" ? "is-drop-target" : undefined}
             onClick={() => {
               setCurrentFolder(null);
               setOffset(0);
+            }}
+            onDragOver={(event) => {
+              if (dragFiles.length === 0) return;
+              event.preventDefault();
+              setDropTargetKey("root");
+            }}
+            onDragLeave={() => {
+              if (dropTargetKey === "root") setDropTargetKey(null);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              void moveDraggedFilesToFolder(currentFolder.nodeId, null);
             }}
           >
             根目录
@@ -790,12 +842,30 @@ export function FilesPage() {
               <ChevronRight />
               <button
                 type="button"
+                className={
+                  dropTargetKey === folder.id ? "is-drop-target" : undefined
+                }
                 onClick={() => {
                   setCurrentFolder({
                     nodeId: currentFolder.nodeId,
                     folderId: folder.id,
                   });
                   setOffset(0);
+                }}
+                onDragOver={(event) => {
+                  if (dragFiles.length === 0) return;
+                  event.preventDefault();
+                  setDropTargetKey(folder.id);
+                }}
+                onDragLeave={() => {
+                  if (dropTargetKey === folder.id) setDropTargetKey(null);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  void moveDraggedFilesToFolder(
+                    currentFolder.nodeId,
+                    folder.id,
+                  );
                 }}
               >
                 {folder.name}
@@ -939,6 +1009,27 @@ export function FilesPage() {
                       <tr
                         key={item.key}
                         data-context-item="folder"
+                        className={
+                          dropTargetKey === item.folder.id
+                            ? "is-drop-target"
+                            : undefined
+                        }
+                        onDragOver={(event) => {
+                          if (dragFiles.length === 0) return;
+                          event.preventDefault();
+                          setDropTargetKey(item.folder.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetKey === item.folder.id)
+                            setDropTargetKey(null);
+                        }}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          void moveDraggedFilesToFolder(
+                            item.node.id,
+                            item.folder.id,
+                          );
+                        }}
                         onContextMenu={(event) => {
                           event.preventDefault();
                           event.stopPropagation();
@@ -962,7 +1053,7 @@ export function FilesPage() {
                               setSelectedKeys([]);
                             }}
                           >
-                            <span className="file-thumbnail">
+                            <span className="file-thumbnail file-folder-icon">
                               <FolderIcon />
                             </span>
                             <span className="filename" title={item.folder.name}>
@@ -1010,6 +1101,19 @@ export function FilesPage() {
                           key={item.key}
                           data-context-item="file"
                           className={isRowSelected ? "selected" : ""}
+                          draggable={item.file.state === "ready"}
+                          onDragStart={(event) => {
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData("text/plain", item.key);
+                            const dragging = selectedKeys.includes(item.key)
+                              ? selectedItems
+                              : [item];
+                            setDragFiles(dragging);
+                          }}
+                          onDragEnd={() => {
+                            setDragFiles([]);
+                            setDropTargetKey(null);
+                          }}
                           onContextMenu={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
@@ -1105,8 +1209,24 @@ export function FilesPage() {
                     >
                       <button
                         type="button"
-                        className="file-tile"
+                        className={`file-tile ${dropTargetKey === item.folder.id ? "is-drop-target" : ""}`}
                         aria-label={`打开文件夹 ${item.folder.name}`}
+                        onDragOver={(event) => {
+                          if (dragFiles.length === 0) return;
+                          event.preventDefault();
+                          setDropTargetKey(item.folder.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetKey === item.folder.id)
+                            setDropTargetKey(null);
+                        }}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          void moveDraggedFilesToFolder(
+                            item.node.id,
+                            item.folder.id,
+                          );
+                        }}
                         onClick={() => {
                           setCurrentFolder({
                             nodeId: item.node.id,
@@ -1116,7 +1236,9 @@ export function FilesPage() {
                           setSelectedKeys([]);
                         }}
                       >
-                        <FolderIcon />
+                        <span className="file-thumbnail file-folder-icon">
+                          <FolderIcon />
+                        </span>
                         <span className="filename" title={item.folder.name}>
                           {item.folder.name}
                         </span>
@@ -1134,6 +1256,19 @@ export function FilesPage() {
                       <li
                         key={item.key}
                         data-context-item="file"
+                        draggable={item.file.state === "ready"}
+                        onDragStart={(event) => {
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", item.key);
+                          const dragging = selectedKeys.includes(item.key)
+                            ? selectedItems
+                            : [item];
+                          setDragFiles(dragging);
+                        }}
+                        onDragEnd={() => {
+                          setDragFiles([]);
+                          setDropTargetKey(null);
+                        }}
                         onContextMenu={(event) => {
                           event.preventDefault();
                           event.stopPropagation();
@@ -1266,6 +1401,7 @@ export function FilesPage() {
                     node={selected.node}
                     client={selected.client}
                     onDeleted={closeDetail}
+                    onShare={() => setSharingFiles([selected])}
                   />
                 </motion.div>
               </motion.aside>
@@ -1287,6 +1423,7 @@ export function FilesPage() {
             node={selected.node}
             client={selected.client}
             onDeleted={closeDetail}
+            onShare={() => setSharingFiles([selected])}
           />
         </Dialog>
       )}
