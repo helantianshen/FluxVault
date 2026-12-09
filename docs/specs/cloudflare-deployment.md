@@ -2,58 +2,104 @@
 
 ## 新环境部署
 
-准备一个 Cloudflare 账号、一个 D1 数据库、两个 Worker 自定义域名和一个面板地址。以下用 `admin.example.com`、`files.example.com` 和 `panel.example.com` 举例。D1 保存账号和文件索引，文件正文存入面板中配置的存储实例。
+准备一个 Cloudflare 账号、一个 D1 数据库、两个 Worker 自定义域名和一个面板地址（域名需已托管在 Cloudflare DNS）。以下用 `vault-admin.example.com`、`vault-api.example.com` 和 `fluxvault.example.com` 举例。D1 保存账号和文件索引，文件正文存入面板中配置的存储实例。
 
-### 1. 准备 Worker 配置和 D1
+整体分为 **第一部分：部署后端 API（D1 + Worker）** 与 **第二部分：部署前端面板（Pages）**。
 
-在仓库根目录安装依赖，复制生产配置为本地文件。把示例中的账号、数据库和域名全部替换成你自己的值。
+---
+
+### 第一部分：部署后端 API（D1 数据库 + Worker）
+
+#### 1. 在 Cloudflare 后台建 D1 数据库并获取 Account ID
+
+1. 登录 Cloudflare 控制台，点击左侧 **「Workers 和 Pages」**，在右侧边栏复制 **`账户 ID（Account ID）`**。
+2. 点击左侧 **「存储和数据库（Storage & Databases）」->「D1 SQL 数据库」->「创建（Create）」**：
+   - 输入数据库名称（如 `fluxvault-db`）并创建。
+   - 点进创建好的数据库，复制并记下 **`Database ID`**（UUID）。
+
+#### 2. 准备 Worker 生产配置
+
+在仓库根目录安装依赖，复制生产配置为本地文件（不要直接修改或提交敏感信息）：
 
 ```bash
 npm ci --prefix apps/worker-ts
-npm ci --prefix apps/web
 cd apps/worker-ts
 cp wrangler.production.jsonc wrangler.production.local.jsonc
 npx wrangler login
 ```
 
+打开 `apps/worker-ts/wrangler.production.local.jsonc`，替换以下字段：
+
 | 配置项 | 填写内容 |
 | --- | --- |
-| `name`、`account_id` | 你的 Worker 名称和 Cloudflare Account ID |
-| `d1_databases[0]` | 保留绑定名 `DB` 和迁移路径，替换 `database_name`、`database_id` |
-| `routes` | 两个自定义域名的 `pattern`，保留 `custom_domain: true` |
-| `vars.ADMIN_HOST`、`vars.PUBLIC_HOST` | 与路由对应的主机名，如 `admin.example.com` 和 `files.example.com` |
-| `vars.ALLOWED_ORIGIN` | 浏览器打开面板的完整来源，如 `https://panel.example.com` |
+| `name` | 你的 Worker 名称（如 `fluxvault-api`） |
+| `account_id` | 第 1 步复制的 Cloudflare Account ID |
+| `routes[0].pattern`、`vars.ADMIN_HOST` | 管理 API 域名，如 `vault-admin.example.com`（保留 `custom_domain: true`） |
+| `routes[1].pattern`、`vars.PUBLIC_HOST` | 公开 API 域名，如 `vault-api.example.com`（保留 `custom_domain: true`） |
+| `vars.ALLOWED_ORIGIN` | 浏览器打开面板的完整来源，**必须带 `https://` 且末尾不加 `/`**，如 `https://fluxvault.example.com` |
 | `vars.ADMIN_USERNAME` | 首次初始化时的管理员用户名，默认 `admin` |
+| `d1_databases[0]` | `binding` 保持 `"DB"` 与 `migrations_dir` 不变，替换 `database_name` 和 `database_id` |
 
-核对 D1 绑定指向自己的数据库后应用迁移并部署。已有数据的 D1 先查阅迁移说明。 [D1 迁移说明](d1.md#迁移与启动)
+#### 3. 执行 D1 迁移、部署 Worker 与设置 Secret
+
+在 `apps/worker-ts` 目录运行（已有数据的 D1 先查阅迁移说明 [D1 迁移说明](d1.md#迁移与启动)）：
 
 ```bash
+# 1. 初始化远程 D1 表结构
 npx wrangler d1 migrations apply DB --config wrangler.production.local.jsonc --remote
+
+# 2. 部署 Worker（会自动绑定两个自定义域名）
 npx wrangler deploy --config wrangler.production.local.jsonc
-```
 
-### 2. 设置 Secret
-
-在 `apps/worker-ts` 目录执行以下命令，按提示输入随机 JWT 密钥（至少 32 字节）和初始管理员密码（12 至 72 字节）。已有管理员时可保留原密码。
-
-```bash
+# 3. 写入 JWT 密钥（至少 32 字节随机串）与初始管理员密码（12 至 72 字节）
 npx wrangler secret put JWT_SECRET --config wrangler.production.local.jsonc
 npx wrangler secret put ADMIN_PASSWORD --config wrangler.production.local.jsonc
 ```
 
-使用 Telegram 存储时，通过同样的命令写入 `TG_ARCHIVE`，输入包含 `bot_token` 和 `chat_id` 的 JSON。Worker 使用云端 Bot API，上传上限为 8 MiB。 [凭据格式](../../config/provider-secrets.example.json)
-
-### 3. 发布面板并登录
-
-回到仓库根目录，构建面板。将 `apps/web/dist` 通过 Direct Upload 发布到 Cloudflare Pages，把面板域名设为和 `ALLOWED_ORIGIN` 相同的地址。
+使用 Telegram 存储时，再写入 `TG_ARCHIVE`（输入包含 `bot_token` 和 `chat_id` 的一行 JSON；Worker 使用云端 Bot API，上传上限为 8 MiB，格式见 [凭据格式](../../config/provider-secrets.example.json)）：
 
 ```bash
-VITE_ADMIN_API_URL=https://admin.example.com \
-VITE_PUBLIC_API_URL=https://files.example.com \
-npm --prefix apps/web run build
+npx wrangler secret put TG_ARCHIVE --config wrangler.production.local.jsonc
 ```
 
-打开面板，核对 API 连接中的两个地址，用管理员账号登录。配置了 Telegram 凭据后，在「存储实例 → 添加实例」选择 Telegram，Secret 引用填 `TG_ARCHIVE`，上传并下载小文件验证。 [Wrangler 命令文档](https://developers.cloudflare.com/workers/wrangler/commands/)
+> **后台查看位置**：部署后可在 Cloudflare 控制台 **「Workers 和 Pages」-> 点你的 Worker ->「设置」->「变量和机密」** 查看或修改 Secret 与环境变量，在 **「域和路由」** 查看绑定的两个 API 域名。访问 `https://vault-admin.example.com/healthz` 返回正常即说明 API 部署成功。
+
+---
+
+### 第二部分：部署前端面板（Cloudflare Pages）
+
+#### 1. 本地打包面板
+
+回到仓库根目录安装依赖，并将第一步的两个 API 地址写入构建环境变量，生成 `apps/web/dist`：
+
+* **macOS / Linux（Bash）**：
+  ```bash
+  npm ci --prefix apps/web
+  VITE_ADMIN_API_URL=https://vault-admin.example.com \
+  VITE_PUBLIC_API_URL=https://vault-api.example.com \
+  npm --prefix apps/web run build
+  ```
+* **Windows（PowerShell）**：
+  ```powershell
+  npm ci --prefix apps/web
+  $env:VITE_ADMIN_API_URL = "https://vault-admin.example.com"
+  $env:VITE_PUBLIC_API_URL = "https://vault-api.example.com"
+  npm --prefix apps/web run build
+  ```
+
+#### 2. 上传到 Cloudflare Pages
+
+1. 在 Cloudflare 控制台点击左侧 **「Workers 和 Pages」-> 右上角「创建应用程序（Create）」**。
+2. 切换到 **「Pages」** 标签页 -> 点击底部的 **「直接上传（Direct Upload / Upload assets）」**。
+3. 填写项目名称（如 `fluxvault-console`）并创建项目。
+4. 将本地生成的 **`apps/web/dist` 文件夹** 拖入上传区，点击 **「部署站点（Deploy site）」**。
+
+#### 3. 绑定自定义域名并登录验证
+
+1. 上传完成后进入该 Pages 项目 -> 点击顶部 **「自定义域（Custom domains）」->「设置自定义域」**。
+2. 输入与 Worker `ALLOWED_ORIGIN` 一致的域名（如 `fluxvault.example.com`），按提示添加 CNAME 记录，等待状态变为 **有效（Active）**。
+3. 浏览器打开 `https://fluxvault.example.com`，核对 API 连接地址后，使用 `admin` 和设置的 `ADMIN_PASSWORD` 登录。
+4. 若已配置 Telegram Secret，在 **「存储实例 -> 添加实例」** 选择 Telegram，`Secret 引用` 填 `TG_ARCHIVE`，上传并下载小文件验证。 [Wrangler 命令文档](https://developers.cloudflare.com/workers/wrangler/commands/)
 
 ## 部署记录
 
