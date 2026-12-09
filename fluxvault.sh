@@ -1226,7 +1226,9 @@ def manage(args, state):
         if not state.get("panel"):
             raise RuntimeError("面板尚未安装。")
         nodes = panel_nodes(state)
-        subaction = args.subaction
+        subaction = getattr(args, "subaction", None)
+        if not subaction:
+            raise ValueError("请指定 node 子命令：list、add 或 remove。")
         if subaction == "list":
             if not nodes:
                 print("当前未配置任何节点。")
@@ -1378,7 +1380,7 @@ def manage(args, state):
                 print(f"节点连接 API Key（node_key，已自动生成）：{node_key}")
             else:
                 print(f"节点连接 API Key（node_key）：{node_key}")
-            res = subprocess.run(command + ["-list-api-keys"], text=True, capture_output=True, check=True)
+            res = subprocess.run(command + ["-list-api-keys"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, check=True)
             lines = [line for line in res.stdout.splitlines() if line.strip()]
             if lines:
                 print("公开 API Key：")
@@ -1522,7 +1524,7 @@ def main():
     panel.add_argument("--admin")
     panel.add_argument("--public")
     node_cmd = sub.add_parser("node", help="管理面板连接的 API 节点列表")
-    node_sub = node_cmd.add_subparsers(dest="subaction", required=True)
+    node_sub = node_cmd.add_subparsers(dest="subaction")
     node_sub.add_parser("list", help="列出当前面板配置的节点")
     node_add = node_sub.add_parser("add", help="添加 API 节点")
     node_add.add_argument("--name")
