@@ -1246,7 +1246,7 @@ def manage(args, state):
                 req = Request(
                     f"{admin_addr}/admin/v1/auth/pair/status",
                     data=json_bytes({"api_key": pair_key.strip()}),
-                    headers={"Content-Type": "application/json"},
+                    headers={"Content-Type": "application/json", "User-Agent": "FluxVault"},
                     method="POST",
                 )
                 try:
