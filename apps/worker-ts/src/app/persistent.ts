@@ -22,22 +22,41 @@ export async function createPersistent(env: Bindings) {
   )
     throw new Error("invalid D1 configuration");
   const repo = createD1Store(env.DB);
-  let admin;
+  let auth: AdminAuth;
   try {
-    admin = await repo.findAdministrator();
+    const admin = await repo.findAdministrator();
+    auth = AdminAuth.fromHash(
+      admin.username,
+      admin.password_hash,
+      env.JWT_SECRET,
+      repo,
+      repo,
+    );
   } catch (error) {
     if (!(error instanceof Fault) || error.code !== "not_found") throw error;
     const password = env.ADMIN_PASSWORD ?? "";
     const length = new TextEncoder().encode(password).length;
-    if (length < 12 || length > 72)
-      throw new Error("administrator bootstrap requires password", {
+    if (length >= 12 && length <= 72) {
+      const admin = await repo.initializeAdministrator(
+        env.ADMIN_USERNAME,
+        await hash(password, 12),
+      );
+      auth = AdminAuth.fromHash(
+        admin.username,
+        admin.password_hash,
+        env.JWT_SECRET,
+        repo,
+        repo,
+      );
+    } else if ((env.NODE_KEY ?? "").trim().length > 0) {
+      auth = AdminAuth.uninitialized(env.JWT_SECRET, repo, repo);
+    } else {
+      throw new Error("administrator bootstrap requires password or node_key", {
         cause: error,
       });
-    admin = await repo.initializeAdministrator(
-      env.ADMIN_USERNAME,
-      await hash(password, 12),
-    );
+    }
   }
+  auth.configurePairing(env.NODE_KEY ?? "", false);
   const instances = new Instances(repo);
   return {
     app: createApp({
@@ -46,12 +65,7 @@ export async function createPersistent(env: Bindings) {
       files: new Files(repo, instances, createSDKObjects({ ...env })),
       instances,
       keys: new Keys(repo),
-      auth: AdminAuth.fromHash(
-        admin.username,
-        admin.password_hash,
-        env.JWT_SECRET,
-        repo,
-      ),
+      auth,
       allowedOrigin: env.ALLOWED_ORIGIN,
     }),
   };

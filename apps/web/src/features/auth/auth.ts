@@ -7,6 +7,11 @@ export interface ConnectedNode {
   client: ApiClient;
 }
 
+export interface PanelCredentials {
+  username: string;
+  password: string;
+}
+
 interface Auth {
   nodes: ApiNode[];
   activeNode: ApiNode | null;
@@ -23,6 +28,8 @@ interface Auth {
   removeNode: (id: string) => void;
   token: string | null;
   client: ApiClient;
+  panelCredentials: PanelCredentials | null;
+  setPanelCredentials: (credentials: PanelCredentials | null) => void;
   login: (token: string, expiresAt: string) => void;
   logout: () => void;
 }

@@ -24,3 +24,22 @@ export const userSchema = z.strictObject({
     .refine((value) => bytes(value) >= 12 && bytes(value) <= 72),
   role: z.enum(["admin", "member"]),
 });
+
+export const pairStatusSchema = z.strictObject({
+  api_key: z.string().min(1).max(256),
+});
+
+export const pairSyncSchema = z.strictObject({
+  api_key: z.string().min(1).max(256),
+  username: z
+    .string()
+    .trim()
+    .refine(
+      (value) =>
+        bytes(value) >= 1 && bytes(value) <= 120 && !/\p{Cc}/u.test(value),
+    ),
+  password: z
+    .string()
+    .refine((value) => bytes(value) >= 12 && bytes(value) <= 72),
+  reset: z.boolean().optional(),
+});

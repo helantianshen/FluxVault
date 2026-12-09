@@ -46,6 +46,55 @@ func (h *Handler) Login(c *gin.Context) {
 	c.JSON(200, loginResponse{AccessToken: token, TokenType: "Bearer", ExpiresAt: expiry})
 }
 
+// PairStatus 校验节点 API Key 并返回是否已创建管理员账号
+// POST /admin/v1/auth/pair/status
+func (h *Handler) PairStatus(c *gin.Context) {
+	var input struct {
+		APIKey string `json:"api_key"`
+	}
+	if !httpx.Decode(c, &input) {
+		return
+	}
+	if len(input.APIKey) < 1 || len(input.APIKey) > 256 {
+		httpx.Error(c, ErrNodeKeyInvalid)
+		return
+	}
+	initialized, username, err := h.service.PairStatus(c.Request.Context(), input.APIKey)
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	if initialized {
+		c.JSON(200, gin.H{"initialized": true, "username": username})
+		return
+	}
+	c.JSON(200, gin.H{"initialized": false})
+}
+
+// PairSync 使用节点 API Key 创建或重置管理员账号并签发登录令牌
+// POST /admin/v1/auth/pair/sync
+func (h *Handler) PairSync(c *gin.Context) {
+	var input struct {
+		APIKey   string `json:"api_key"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Reset    bool   `json:"reset"`
+	}
+	if !httpx.Decode(c, &input) {
+		return
+	}
+	if len(input.APIKey) < 1 || len(input.APIKey) > 256 {
+		httpx.Error(c, ErrNodeKeyInvalid)
+		return
+	}
+	token, expiry, err := h.service.PairSync(c.Request.Context(), input.APIKey, input.Username, input.Password, input.Reset)
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.JSON(200, loginResponse{AccessToken: token, TokenType: "Bearer", ExpiresAt: expiry})
+}
+
 func (h *Handler) Me(c *gin.Context) {
 	c.JSON(200, c.MustGet("console_user"))
 }

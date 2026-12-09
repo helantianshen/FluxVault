@@ -374,3 +374,83 @@ export async function loginNodeAccount(
   }
   return saveSessionForOrigin(adminOrigin, data.access_token, data.expires_at);
 }
+
+export async function pairNodeStatus(
+  adminOrigin: string,
+  apiKey: string,
+  signal?: AbortSignal,
+): Promise<{ initialized: boolean; username?: string }> {
+  let response: Response;
+  try {
+    response = await fetch(`${adminOrigin}/admin/v1/auth/pair/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: apiKey }),
+      credentials: "omit",
+      redirect: "error",
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError")
+      throw error;
+    throw new Error(
+      "无法连接管理 API，请检查地址、HTTPS 和后端允许的面板来源",
+      { cause: error },
+    );
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      data?.error?.message ?? `节点 API Key 校验失败（${response.status}）`,
+    );
+  }
+  return {
+    initialized: data?.initialized === true,
+    username: typeof data?.username === "string" ? data.username : undefined,
+  };
+}
+
+export async function pairNodeSync(
+  adminOrigin: string,
+  payload: {
+    api_key: string;
+    username: string;
+    password: string;
+    reset?: boolean;
+  },
+  signal?: AbortSignal,
+): Promise<NodeSession> {
+  let response: Response;
+  try {
+    response = await fetch(`${adminOrigin}/admin/v1/auth/pair/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      credentials: "omit",
+      redirect: "error",
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError")
+      throw error;
+    throw new Error(
+      "无法连接管理 API，请检查地址、HTTPS 和后端允许的面板来源",
+      { cause: error },
+    );
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const err = new Error(
+      data?.error?.message ?? `节点同步失败（${response.status}）`,
+    ) as Error & { code?: string };
+    err.code = data?.error?.code;
+    throw err;
+  }
+  if (
+    typeof data?.access_token !== "string" ||
+    typeof data?.expires_at !== "string"
+  ) {
+    throw new Error("管理 API 未返回有效的登录会话");
+  }
+  return saveSessionForOrigin(adminOrigin, data.access_token, data.expires_at);
+}

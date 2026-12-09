@@ -434,8 +434,48 @@ paths:
           application/json:
             schema:
               $ref: ./common.schemas.yaml#/components/schemas/LoginInput
-      description: mock 管理员在进程启动时由环境配置初始化；D1 管理员仅在空表中首次初始化，之后复用已保存的摘要，无公开注册或初始化端点。共享的进程级保护最多每分钟 10
+      description: mock 管理员在进程启动时由环境配置初始化；D1 管理员仅在空表中首次初始化，之后复用已保存的摘要。支持通过节点配对密钥查询初始化状态或同步凭据。共享的进程级保护最多每分钟 10
         次登录尝试，不是生产分布式限流。Token 仅保存在前端内存，退出或刷新清除本地 Token。
+  /admin/v1/auth/pair/status:
+    post:
+      operationId: adminPairStatus
+      summary: 校验节点 API Key 并查询初始化状态
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ./common.schemas.yaml#/components/schemas/PairStatusInput
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: ./common.schemas.yaml#/components/schemas/PairStatusResult
+        default:
+          $ref: "#/components/responses/Error"
+  /admin/v1/auth/pair/sync:
+    post:
+      operationId: adminPairSync
+      summary: 使用节点 API Key 初始化或重置同步管理员账号密码
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ./common.schemas.yaml#/components/schemas/PairSyncInput
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: ./common.schemas.yaml#/components/schemas/LoginResult
+        default:
+          $ref: "#/components/responses/Error"
   /admin/v1/system:
     get:
       operationId: adminGetSystem

@@ -14,6 +14,7 @@ type Administrator struct {
 type Repository interface {
 	FindAdministrator(context.Context) (Administrator, error)
 	InitializeAdministrator(context.Context, Administrator) (Administrator, error)
+	ResetAdministrator(context.Context, Administrator) (Administrator, error)
 	UpdateAdministratorPassword(context.Context, string) error
 	Users
 }

@@ -70,5 +70,14 @@ export function createD1Store(binding: D1Database) {
       );
       return this.findAdministrator();
     },
+    async resetAdministrator(username: string, passwordHash: string) {
+      const rows = await db.query<Administrator>(
+        "UPDATE administrators SET username=?,password_hash=? WHERE id=1 RETURNING username,password_hash",
+        username,
+        passwordHash,
+      );
+      if (rows[0]) return rows[0];
+      return this.initializeAdministrator(username, passwordHash);
+    },
   };
 }

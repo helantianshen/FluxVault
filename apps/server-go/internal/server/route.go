@@ -50,6 +50,8 @@ func NewRoutes(h Handlers, authentication *middleware.Auth, allowedOrigin string
 	admin := router(allowedOrigin)
 	admin.GET("/healthz", health(h.Mode, h.UploadBytes))
 	admin.POST("/admin/v1/auth/login", h.Auth.Login)
+	admin.POST("/admin/v1/auth/pair/status", h.Auth.PairStatus)
+	admin.POST("/admin/v1/auth/pair/sync", h.Auth.PairSync)
 	management := admin.Group("/admin/v1", authentication.Console)
 	management.GET("/system", system(h.Mode, h.UploadBytes))
 	management.GET("/auth/me", h.Auth.Me)

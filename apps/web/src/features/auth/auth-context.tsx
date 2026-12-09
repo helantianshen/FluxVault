@@ -22,11 +22,13 @@ import {
   type ApiNode,
   type NodesState,
 } from "../../api/connection";
-import { Context, type ConnectedNode } from "./auth";
+import { Context, type ConnectedNode, type PanelCredentials } from "./auth";
 
 /** 在标签页会话中保留登录，退出、过期或 401 时清理凭据和查询 */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [nodesState, setNodesState] = useState<NodesState>(loadNodesState);
+  const [panelCredentials, setPanelCredentials] =
+    useState<PanelCredentials | null>(null);
   const activeNode =
     nodesState.nodes.find((item) => item.id === nodesState.activeId) ??
     nodesState.nodes[0] ??
@@ -42,6 +44,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setNodesState={setNodesState}
       activeNode={activeNode}
       connection={connection}
+      panelCredentials={panelCredentials}
+      setPanelCredentials={setPanelCredentials}
     >
       {children}
     </ConnectionSession>
@@ -54,6 +58,10 @@ type SessionProps = {
   setNodesState: React.Dispatch<React.SetStateAction<NodesState>>;
   activeNode: ApiNode | null;
   connection: ApiConnection;
+  panelCredentials: PanelCredentials | null;
+  setPanelCredentials: React.Dispatch<
+    React.SetStateAction<PanelCredentials | null>
+  >;
 };
 
 function ConnectionSession(props: SessionProps) {
@@ -85,6 +93,8 @@ function SessionProvider({
   setNodesState,
   activeNode,
   connection,
+  panelCredentials,
+  setPanelCredentials,
 }: SessionProps) {
   const [session, setSession] = useState(() =>
     restoreSessionForOrigin(connection.admin),
@@ -103,8 +113,9 @@ function SessionProvider({
   const logout = useCallback(() => {
     clearSessionForOrigin(connection.admin);
     setSession(null);
+    setPanelCredentials(null);
     cache.clear();
-  }, [cache, connection.admin]);
+  }, [cache, connection.admin, setPanelCredentials]);
 
   const login = useCallback(
     (token: string, expiresAt: string) => {
@@ -267,6 +278,8 @@ function SessionProvider({
         removeNode,
         token,
         client,
+        panelCredentials,
+        setPanelCredentials,
         login,
         logout,
       }}

@@ -3,6 +3,15 @@ export interface AdminAuthenticator {
     username: string,
     password: string,
   ): Promise<{ token: string; expiresAt: string }>;
+  pairStatus(
+    apiKey: string,
+  ): Promise<{ initialized: boolean; username?: string }>;
+  pairSync(
+    apiKey: string,
+    username: string,
+    password: string,
+    reset: boolean,
+  ): Promise<{ token: string; expiresAt: string }>;
   verify(token: string): Promise<ConsoleUser>;
   listUsers(): Promise<ConsoleUser[]>;
   createUser(
@@ -11,6 +20,17 @@ export interface AdminAuthenticator {
     role: ConsoleUser["role"],
   ): Promise<ConsoleUser>;
   deleteUser(caller: string, id: string): Promise<void>;
+}
+
+export interface AdministratorStore {
+  initializeAdministrator(
+    username: string,
+    passwordHash: string,
+  ): Promise<{ username: string; password_hash: string }>;
+  resetAdministrator(
+    username: string,
+    passwordHash: string,
+  ): Promise<{ username: string; password_hash: string }>;
 }
 
 export interface ConsoleUser {

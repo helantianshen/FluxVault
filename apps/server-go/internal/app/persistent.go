@@ -103,24 +103,32 @@ func Persistent(c config.Config) (routes server.Routes, cleanup func() error, er
 			_ = closeDB()
 		}
 	}()
+	var admin *auth.Service
 	a, err := administrators.FindAdministrator(ctx)
 	if errors.Is(err, fault.ErrNotFound) {
-		if len(c.AdminPassword) < 12 || len(c.AdminPassword) > 72 {
-			return server.Routes{}, nil, errors.New("数据库尚无管理员，请填写初始化密码")
+		if len(c.AdminPassword) >= 12 && len(c.AdminPassword) <= 72 {
+			hash, e := bcrypt.GenerateFromPassword([]byte(c.AdminPassword), 12)
+			if e != nil {
+				return server.Routes{}, nil, e
+			}
+			a, err = administrators.InitializeAdministrator(ctx, auth.Administrator{Username: c.AdminUsername, PasswordHash: string(hash)})
+			if err != nil {
+				return server.Routes{}, nil, err
+			}
+			admin, err = auth.NewServiceWithHash(a.Username, a.PasswordHash, c.JWTSecret, c.JWTTTL, administrators)
+		} else if c.NodeKey != "" {
+			admin = auth.NewUninitializedService(c.JWTSecret, c.JWTTTL, administrators, c.NodeKey)
+			err = nil
+		} else {
+			return server.Routes{}, nil, errors.New("数据库尚无管理员，请填写初始化密码或节点 API Key")
 		}
-		hash, e := bcrypt.GenerateFromPassword([]byte(c.AdminPassword), 12)
-		if e != nil {
-			return server.Routes{}, nil, e
-		}
-		a, err = administrators.InitializeAdministrator(ctx, auth.Administrator{Username: c.AdminUsername, PasswordHash: string(hash)})
+	} else if err == nil {
+		admin, err = auth.NewServiceWithHash(a.Username, a.PasswordHash, c.JWTSecret, c.JWTTTL, administrators)
 	}
 	if err != nil {
 		return server.Routes{}, nil, err
 	}
-	admin, err := auth.NewServiceWithHash(a.Username, a.PasswordHash, c.JWTSecret, c.JWTTTL, administrators)
-	if err != nil {
-		return server.Routes{}, nil, err
-	}
+	admin.ConfigurePairing(c.NodeKey, false)
 	instanceService := storage.NewService(instances)
 	keyService := identity.NewService(keys)
 	handlers := server.Handlers{

@@ -4,6 +4,9 @@ import {
   apiOrigin,
   checkConnection,
   loginNodeAccount,
+  pairNodeStatus,
+  pairNodeSync,
+  type ApiConnection,
   type ApiNode,
 } from "../../api/connection";
 import { Button } from "../../components/ui/button";
@@ -32,7 +35,7 @@ export function ConnectionDialog({
         : "API 连接";
   const description =
     mode === "add"
-      ? "添加新的 FluxVault API 服务地址。若填写账号和密码，保存时会一并完成登录验证。"
+      ? "填写新节点的 API 地址和 API Key。未初始化的节点会自动同步当前面板账号密码；已初始化节点需确认重置后才可接入。"
       : mode === "edit"
         ? "修改节点名称或服务地址。更改管理 API 地址后需要重新登录该节点。"
         : "连接你部署的 FluxVault API，然后使用该服务的管理员账号登录。";
@@ -67,7 +70,14 @@ function ConnectionForm({
   onAdded?: (node: ApiNode) => void;
   close: () => void;
 }) {
-  const { connection, changeConnection, addNode, updateNode } = useAuth();
+  const {
+    connection,
+    changeConnection,
+    addNode,
+    updateNode,
+    panelCredentials,
+    setPanelCredentials,
+  } = useAuth();
   const [name, setName] = useState(
     mode === "edit" ? (node?.name ?? "") : mode === "add" ? "" : "默认节点",
   );
@@ -85,12 +95,50 @@ function ConnectionForm({
         ? connection.public
         : "",
   );
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [syncUsername, setSyncUsername] = useState(
+    panelCredentials?.username ?? "admin",
+  );
+  const [syncPassword, setSyncPassword] = useState(
+    panelCredentials?.password ?? "",
+  );
+  const [pendingReset, setPendingReset] = useState<{
+    normalized: ApiConnection;
+    apiKey: string;
+    username: string;
+    password: string;
+    existingUsername?: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+
+  async function finalizeAddNode(
+    normalized: ApiConnection,
+    key: string,
+    username: string,
+    password: string,
+    reset: boolean,
+    signal: AbortSignal,
+  ) {
+    await pairNodeSync(
+      normalized.admin,
+      { api_key: key, username, password, reset },
+      signal,
+    );
+    if (signal.aborted) return;
+    setPanelCredentials({ username, password });
+    const created = addNode({
+      name: name.trim() || new URL(normalized.admin).host,
+      ...normalized,
+    });
+    close();
+    toast.success(
+      reset ? "已重置节点账号并完成接入" : "已自动同步账号并接入新节点",
+    );
+    onAdded?.(created);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -112,25 +160,33 @@ function ConnectionForm({
       if (controller.signal.aborted) return;
 
       if (mode === "add") {
-        const trimmedUser = username.trim();
-        if (trimmedUser || password) {
-          if (!trimmedUser || !password) {
-            throw new Error("如需同时登录该节点，请完整填写用户名和密码");
-          }
-          await loginNodeAccount(
-            normalized.admin,
-            { username: trimmedUser, password },
-            signal,
-          );
-          if (controller.signal.aborted) return;
+        const key = apiKey.trim();
+        if (!key) throw new Error("请输入目标节点的 API Key");
+        const username = (panelCredentials?.username ?? syncUsername).trim();
+        const password = panelCredentials?.password ?? syncPassword;
+        if (!username || password.length < 12 || password.length > 72) {
+          throw new Error("请填写当前面板用户名和 12 至 72 位密码以便同步");
         }
-        const created = addNode({
-          name: name.trim() || new URL(normalized.admin).host,
-          ...normalized,
-        });
-        close();
-        toast.success(trimmedUser ? "API 节点已添加并登录" : "API 节点已添加");
-        onAdded?.(created);
+        const status = await pairNodeStatus(normalized.admin, key, signal);
+        if (controller.signal.aborted) return;
+        if (status.initialized) {
+          setPendingReset({
+            normalized,
+            apiKey: key,
+            username,
+            password,
+            existingUsername: status.username,
+          });
+          return;
+        }
+        await finalizeAddNode(
+          normalized,
+          key,
+          username,
+          password,
+          false,
+          signal,
+        );
         return;
       }
 
@@ -153,6 +209,73 @@ function ConnectionForm({
       request.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
+  }
+
+  async function confirmResetAndAdd() {
+    if (!pendingReset || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const signal = AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(8000),
+      ]);
+      await finalizeAddNode(
+        pendingReset.normalized,
+        pendingReset.apiKey,
+        pendingReset.username,
+        pendingReset.password,
+        true,
+        signal,
+      );
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(errorMessage(cause));
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  if (pendingReset) {
+    return (
+      <div>
+        <p className="detail-help">
+          目标节点「{name.trim() || pendingReset.normalized.admin}
+          」已创建管理员账号
+          {pendingReset.existingUsername
+            ? `（当前用户名：${pendingReset.existingUsername}）`
+            : ""}
+          。是否将该节点的管理员用户名和密码重置为当前面板账号密码？如果不允许重置，则无法接入该节点。
+        </p>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => {
+              setPendingReset(null);
+              close();
+            }}
+          >
+            不允许（取消接入）
+          </Button>
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => void confirmResetAndAdd()}
+          >
+            {busy ? "正在重置…" : "允许重置并接入"}
+          </Button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -200,28 +323,45 @@ function ConnectionForm({
       </p>
       {mode === "add" && (
         <>
-          <label className="field-label" htmlFor="connection-username">
-            管理员用户名（可选，填写后自动登录）
+          <label className="field-label" htmlFor="connection-api-key">
+            节点 API Key
           </label>
           <input
-            id="connection-username"
-            type="text"
-            placeholder="admin"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            disabled={busy}
-          />
-          <label className="field-label" htmlFor="connection-password">
-            管理员密码（可选）
-          </label>
-          <input
-            id="connection-password"
+            id="connection-api-key"
             type="password"
-            placeholder="留空则稍后切换时登录"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
+            required
+            placeholder="输入目标节点配置的 NODE_KEY"
+            value={apiKey}
+            onChange={(event) => setApiKey(event.target.value)}
             disabled={busy}
           />
+          {!panelCredentials && (
+            <>
+              <label className="field-label" htmlFor="connection-username">
+                当前面板用户名（用于同步到新节点）
+              </label>
+              <input
+                id="connection-username"
+                type="text"
+                required
+                value={syncUsername}
+                onChange={(event) => setSyncUsername(event.target.value)}
+                disabled={busy}
+              />
+              <label className="field-label" htmlFor="connection-password">
+                当前面板密码（用于同步到新节点）
+              </label>
+              <input
+                id="connection-password"
+                type="password"
+                required
+                placeholder="输入当前面板登录密码"
+                value={syncPassword}
+                onChange={(event) => setSyncPassword(event.target.value)}
+                disabled={busy}
+              />
+            </>
+          )}
         </>
       )}
       {error && (

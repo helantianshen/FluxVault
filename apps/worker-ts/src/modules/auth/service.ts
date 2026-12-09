@@ -1,22 +1,43 @@
 import { compare, hash, getRounds } from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { Fault } from "../../fault";
-import type { AdminAuthenticator, ConsoleUser, Users } from "./model";
+import type {
+  AdminAuthenticator,
+  AdministratorStore,
+  ConsoleUser,
+  Users,
+} from "./model";
 import { memoryUsers } from "./users";
+
+function constantTimeEqual(a: string, b: string) {
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++)
+    diff |= (left[i] ?? 0) ^ (right[i] ?? 0);
+  return diff === 0;
+}
+
 export class AdminAuth implements AdminAuthenticator {
   private attempts = 0;
   private window = 0;
+  private nodeKey = "";
+  private allowAnyKey = false;
   private constructor(
     private username: string,
     private passwordHash: string,
+    private initialized: boolean,
     private secret: Uint8Array,
     private users: Users,
+    private adminStore?: AdministratorStore,
   ) {}
   /** 对本地管理员密码计算 bcrypt 摘要，仅保留摘要与 JWT 签名材料 */
   static async create(username: string, password: string, secret: string) {
     return new AdminAuth(
       username,
       await hash(password, 12),
+      true,
       new TextEncoder().encode(secret),
       memoryUsers(),
     );
@@ -27,6 +48,7 @@ export class AdminAuth implements AdminAuthenticator {
     passwordHash: string,
     secret: string,
     users: Users,
+    adminStore?: AdministratorStore,
   ) {
     const rounds = getRounds(passwordHash);
     if (
@@ -38,12 +60,34 @@ export class AdminAuth implements AdminAuthenticator {
     return new AdminAuth(
       username,
       passwordHash,
+      true,
       new TextEncoder().encode(secret),
       users,
+      adminStore,
     );
   }
-  /** 在进程内限流后校验管理员凭据，签发有效期为 12 小时的 JWT */
-  async login(username: string, password: string) {
+
+  static uninitialized(
+    secret: string,
+    users: Users,
+    adminStore: AdministratorStore,
+  ) {
+    return new AdminAuth(
+      "",
+      "",
+      false,
+      new TextEncoder().encode(secret),
+      users,
+      adminStore,
+    );
+  }
+
+  configurePairing(nodeKey: string, allowAnyKey = false) {
+    this.nodeKey = nodeKey;
+    this.allowAnyKey = allowAnyKey;
+  }
+
+  private checkRateLimit() {
     const now = Date.now();
     if (now - this.window >= 60_000) {
       this.window = now;
@@ -51,16 +95,24 @@ export class AdminAuth implements AdminAuthenticator {
     }
     if (++this.attempts > 10)
       throw new Fault("rate_limited", "登录尝试过多，请一分钟后重试");
-    const root = username === this.username;
-    const user = root ? undefined : await this.users.findUser(username, true);
-    const valid = await compare(
-      password,
-      user?.password_hash ?? this.passwordHash,
-    );
-    if ((!root && !user) || !valid)
-      throw new Fault("unauthorized", "用户名或密码错误");
+    return now;
+  }
+
+  private verifyNodeKey(apiKey: string) {
+    if (!this.nodeKey) {
+      if (this.allowAnyKey && apiKey.trim().length > 0) return;
+      throw new Fault(
+        "forbidden",
+        "该节点未配置 API Key（NODE_KEY），无法通过密钥配对",
+      );
+    }
+    if (!constantTimeEqual(apiKey, this.nodeKey))
+      throw new Fault("unauthorized", "节点 API Key 无效");
+  }
+
+  private async signToken(username: string, now: number, jti?: string) {
     const expiry = Math.floor(now / 1000) + 12 * 3600;
-    const token = await new SignJWT(user ? { jti: user.id } : {})
+    const token = await new SignJWT(jti ? { jti } : {})
       .setProtectedHeader({ alg: "HS256" })
       .setIssuer("fluxvault-admin")
       .setAudience("fluxvault-console")
@@ -69,6 +121,62 @@ export class AdminAuth implements AdminAuthenticator {
       .setExpirationTime(expiry)
       .sign(this.secret);
     return { token, expiresAt: new Date(expiry * 1000).toISOString() };
+  }
+
+  async pairStatus(apiKey: string) {
+    this.checkRateLimit();
+    this.verifyNodeKey(apiKey);
+    return this.initialized
+      ? { initialized: true, username: this.username }
+      : { initialized: false };
+  }
+
+  async pairSync(
+    apiKey: string,
+    username: string,
+    password: string,
+    reset: boolean,
+  ) {
+    const now = this.checkRateLimit();
+    this.verifyNodeKey(apiKey);
+    if (this.initialized && !reset)
+      throw new Fault(
+        "already_initialized",
+        "该 API 节点已创建管理员账号，是否重置为当前面板的用户名和密码？",
+      );
+    const trimmed = username.trim();
+    const passwordHash = await hash(password, 12);
+    if (this.adminStore) {
+      const saved = this.initialized
+        ? await this.adminStore.resetAdministrator(trimmed, passwordHash)
+        : await this.adminStore.initializeAdministrator(trimmed, passwordHash);
+      this.username = saved.username;
+      this.passwordHash = saved.password_hash;
+    } else {
+      this.username = trimmed;
+      this.passwordHash = passwordHash;
+    }
+    this.initialized = true;
+    return this.signToken(this.username, now);
+  }
+
+  /** 在进程内限流后校验管理员凭据，签发有效期为 12 小时的 JWT */
+  async login(username: string, password: string) {
+    const now = this.checkRateLimit();
+    if (!this.initialized)
+      throw new Fault(
+        "conflict",
+        "该节点尚未初始化管理员账号，请先连接 API Key 并创建账号密码",
+      );
+    const root = username === this.username;
+    const user = root ? undefined : await this.users.findUser(username, true);
+    const valid = await compare(
+      password,
+      user?.password_hash ?? this.passwordHash,
+    );
+    if ((!root && !user) || !valid)
+      throw new Fault("unauthorized", "用户名或密码错误");
+    return this.signToken(username, now, user?.id);
   }
   /** 固定算法、签发者、受众和管理员身份，拒绝过期或不匹配的 JWT */
   async verify(token: string) {
@@ -83,6 +191,7 @@ export class AdminAuth implements AdminAuthenticator {
     } catch {
       throw new Fault("unauthorized", "管理员登录已失效");
     }
+    if (!this.initialized) throw new Fault("unauthorized", "管理员登录已失效");
     if (identity.sub === this.username && identity.jti === undefined)
       return this.root();
     const user =

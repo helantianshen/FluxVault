@@ -30,6 +30,7 @@ func Mock(c config.Config) (server.Routes, func() error, error) {
 		_ = cleanup()
 		return server.Routes{}, nil, err
 	}
+	admin.ConfigurePairing(c.NodeKey, c.NodeKey == "")
 	ctx := context.Background()
 	now := time.Now().UTC()
 	for _, instance := range []storage.Instance{

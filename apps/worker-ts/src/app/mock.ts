@@ -13,6 +13,8 @@ export interface Bindings {
   ADMIN_USERNAME: string;
   MOCK_ADMIN_PASSWORD: string;
   ADMIN_PASSWORD?: string;
+  NODE_KEY?: string;
+  MOCK_NODE_KEY?: string;
   DB?: D1Database;
   JWT_SECRET: string;
   ALLOWED_ORIGIN: string;
@@ -53,6 +55,10 @@ export async function createMock(env: Bindings) {
     env.ADMIN_USERNAME,
     env.MOCK_ADMIN_PASSWORD,
     env.JWT_SECRET,
+  );
+  auth.configurePairing(
+    env.MOCK_NODE_KEY ?? env.NODE_KEY ?? "",
+    !(env.MOCK_NODE_KEY ?? env.NODE_KEY),
   );
   return {
     app: createApp({

@@ -42,6 +42,18 @@ func (r *adminRepository) InitializeAdministrator(ctx context.Context, a auth.Ad
 	return r.FindAdministrator(ctx)
 }
 
+// ResetAdministrator 在配对重置时覆盖唯一管理员的用户名和 bcrypt 摘要
+func (r *adminRepository) ResetAdministrator(ctx context.Context, a auth.Administrator) (auth.Administrator, error) {
+	rows, err := query[auth.Administrator](ctx, r.executor, "UPDATE administrators SET username=?,password_hash=? WHERE id=1 RETURNING username,password_hash", a.Username, a.PasswordHash)
+	if err != nil {
+		return auth.Administrator{}, err
+	}
+	if len(rows) > 0 {
+		return rows[0], nil
+	}
+	return r.InitializeAdministrator(ctx, a)
+}
+
 func (r *adminRepository) ListUsers(ctx context.Context) ([]auth.User, error) {
 	return query[auth.User](ctx, r.executor, "SELECT id,username,role FROM console_users WHERE deleted_at IS NULL ORDER BY username,id")
 }

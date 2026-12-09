@@ -171,9 +171,43 @@ export interface paths {
         put?: never;
         /**
          * 管理员登录
-         * @description mock 管理员在进程启动时由环境配置初始化；D1 管理员仅在空表中首次初始化，之后复用已保存的摘要，无公开注册或初始化端点。共享的进程级保护最多每分钟 10 次登录尝试，不是生产分布式限流。Token 仅保存在前端内存，退出或刷新清除本地 Token
+         * @description mock 管理员在进程启动时由环境配置初始化；D1 管理员仅在空表中首次初始化，之后复用已保存的摘要。支持通过节点配对密钥查询初始化状态或同步凭据。共享的进程级保护最多每分钟 10 次登录尝试，不是生产分布式限流。Token 仅保存在前端内存，退出或刷新清除本地 Token
          */
         post: operations["adminLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/pair/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 校验节点 API Key 并查询初始化状态 */
+        post: operations["adminPairStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/pair/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 使用节点 API Key 初始化或重置同步管理员账号密码 */
+        post: operations["adminPairSync"];
         delete?: never;
         options?: never;
         head?: never;
@@ -366,6 +400,20 @@ export interface components {
             token_type: "Bearer";
             /** Format: date-time */
             expires_at: string;
+        };
+        PairStatusInput: {
+            api_key: string;
+        };
+        PairStatusResult: {
+            initialized: boolean;
+            username?: string;
+        };
+        PairSyncInput: {
+            api_key: string;
+            username: string;
+            /** Format: password */
+            password: string;
+            reset?: boolean;
         };
         System: {
             /** @enum {string} */
@@ -851,6 +899,56 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LoginInput"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminPairStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairStatusInput"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairStatusResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminPairSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairSyncInput"];
             };
         };
         responses: {

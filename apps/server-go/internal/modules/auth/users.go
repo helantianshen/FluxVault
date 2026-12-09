@@ -21,11 +21,18 @@ var (
 )
 
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
+	s.mu.Lock()
+	rootName := s.username
+	initialized := s.initialized
+	s.mu.Unlock()
 	users, err := s.users.ListUsers(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return append([]User{{ID: "root", Username: s.username, Role: "admin"}}, users...), nil
+	if !initialized {
+		return users, nil
+	}
+	return append([]User{{ID: "root", Username: rootName, Role: "admin"}}, users...), nil
 }
 
 func (s *Service) CreateUser(ctx context.Context, username, password, role string) (User, error) {
@@ -34,7 +41,10 @@ func (s *Service) CreateUser(ctx context.Context, username, password, role strin
 		len(password) < 12 || len(password) > 72 || (role != "admin" && role != "member") {
 		return User{}, errUserInput
 	}
-	if username == s.username {
+	s.mu.Lock()
+	rootName := s.username
+	s.mu.Unlock()
+	if username == rootName {
 		return User{}, errUserExists
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)

@@ -268,6 +268,49 @@ components:
           type: string
           const: Bearer
         expires_at: *a1
+    PairStatusInput:
+      type: object
+      additionalProperties: false
+      required:
+        - api_key
+      properties:
+        api_key:
+          type: string
+          minLength: 1
+          maxLength: 256
+    PairStatusResult:
+      type: object
+      additionalProperties: false
+      required:
+        - initialized
+      properties:
+        initialized:
+          type: boolean
+        username:
+          type: string
+    PairSyncInput:
+      type: object
+      additionalProperties: false
+      required:
+        - api_key
+        - username
+        - password
+      properties:
+        api_key:
+          type: string
+          minLength: 1
+          maxLength: 256
+        username:
+          type: string
+          minLength: 1
+          maxLength: 120
+        password:
+          type: string
+          minLength: 12
+          maxLength: 72
+          format: password
+        reset:
+          type: boolean
     CreateInstance:
       type: object
       additionalProperties: false

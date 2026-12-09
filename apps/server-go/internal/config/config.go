@@ -34,6 +34,7 @@ type Config struct {
 	AdminAddress  string
 	AdminUsername string
 	AdminPassword string
+	NodeKey       string
 	JWTSecret     string
 	AllowedOrigin string
 	JWTTTL        time.Duration
@@ -101,6 +102,7 @@ func Load(path string) (Config, error) {
 		AdminAddress:  v.GetString(keyAdminAddress),
 		AdminUsername: v.GetString(keyAdminUsername),
 		AdminPassword: credential(v, "admin_password", "FLUXVAULT_ADMIN_PASSWORD"),
+		NodeKey:       credential(v, "node_key", "FLUXVAULT_NODE_KEY"),
 		JWTSecret:     credential(v, "jwt_secret", "FLUXVAULT_JWT_SECRET"),
 		D1AccountID:   v.GetString("d1.account_id"),
 		D1DatabaseID:  v.GetString("d1.database_id"),
@@ -116,6 +118,7 @@ func Load(path string) (Config, error) {
 	}
 	if c.Mode == "mock" {
 		c.AdminPassword = os.Getenv("FLUXVAULT_MOCK_ADMIN_PASSWORD")
+		c.NodeKey = os.Getenv("FLUXVAULT_MOCK_NODE_KEY")
 	}
 	return c, c.Validate()
 }
