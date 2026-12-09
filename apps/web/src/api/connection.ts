@@ -326,7 +326,7 @@ export async function checkConnection(
       });
     } catch {
       throw new Error(
-        `无法连接${label}，请检查地址、HTTPS 和后端允许的面板来源`,
+        `无法连接${label}：请检查地址、HTTPS，或确认后端 allowed_origin 已允许当前面板来源（${location.origin}）`,
       );
     }
     const data = await response.json().catch(() => null);
@@ -358,7 +358,7 @@ export async function loginNodeAccount(
     if (error instanceof DOMException && error.name === "AbortError")
       throw error;
     throw new Error(
-      "无法连接管理 API，请检查地址、HTTPS 和后端允许的面板来源",
+      `无法连接管理 API：请检查地址、HTTPS，或确认后端 allowed_origin 已允许当前面板来源（${location.origin}）`,
       { cause: error },
     );
   }
@@ -394,7 +394,7 @@ export async function pairNodeStatus(
     if (error instanceof DOMException && error.name === "AbortError")
       throw error;
     throw new Error(
-      "无法连接管理 API，请检查地址、HTTPS 和后端允许的面板来源",
+      `无法连接管理 API：请检查地址、HTTPS，或确认后端 allowed_origin 已允许当前面板来源（${location.origin}）`,
       { cause: error },
     );
   }
@@ -434,7 +434,7 @@ export async function pairNodeSync(
     if (error instanceof DOMException && error.name === "AbortError")
       throw error;
     throw new Error(
-      "无法连接管理 API，请检查地址、HTTPS 和后端允许的面板来源",
+      `无法连接管理 API：请检查地址、HTTPS，或确认后端 allowed_origin 已允许当前面板来源（${location.origin}）`,
       { cause: error },
     );
   }

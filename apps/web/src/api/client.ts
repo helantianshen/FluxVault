@@ -31,7 +31,7 @@ export class ApiClient {
         throw error;
       throw new ApiError(
         "network_error",
-        "无法连接管理 API，请检查服务地址和运行状态",
+        `无法连接管理 API：请检查服务地址、运行状态，或确认后端 allowed_origin 已允许当前面板来源（${location.origin}）`,
       );
     }
     if (!response.ok) {
