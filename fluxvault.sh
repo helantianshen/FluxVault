@@ -922,6 +922,26 @@ def choose_component(state, allow_all=False):
     return options.get(ask("选择组件", "0"))
 
 
+def view_menu(state):
+    entries = []
+    if state.get("api"):
+        entries.extend([
+            ("查看管理员账号", ("admin",)),
+            ("查看 API Key（节点 Key 与公开 Key）", ("api-keys",)),
+        ])
+    if not entries:
+        print("当前未安装 API，暂无可查看的账号或密钥。")
+        return None
+    for index, (label, _) in enumerate(entries, 1):
+        print(f"{index} {label}")
+    print("0 返回")
+    choice = ask("选择", "0")
+    for index, (label, command) in enumerate(entries, 1):
+        if choice == str(index):
+            return command
+    return None
+
+
 def config_menu(state):
     entries = []
     if state.get("standalone"):
@@ -932,8 +952,6 @@ def config_menu(state):
     if state.get("api"):
         entries.extend([
             ("API 配置", ("config", "api")),
-            ("查看管理员账号", ("admin",)),
-            ("查看 API Key", ("api-keys",)),
             ("生成／重置节点 API Key", ("node-key", "--reset")),
             ("重置管理员密码", ("admin", "--reset-password")),
             ("上传大小", ("upload-size",)),
@@ -986,29 +1004,35 @@ def menu(parser):
     while STATE.is_file():
         state = load(STATE)
         summary(state)
-        print("\n1 更新")
-        print("2 启停\n3 重启／重载")
-        print("4 修改设置\n5 日志\n6 卸载\n0 退出")
+        print("\n1 查看账号与密钥")
+        print("2 更新\n3 启停\n4 重启／重载")
+        print("5 修改设置\n6 日志\n7 卸载\n0 退出")
         try:
             choice = ask("选择", "0")
             if choice == "0":
                 return
             command = None
-            if choice in ("1", "5", "6"):
-                part = choose_component(state, choice != "5")
+            pause = False
+            if choice == "1":
+                command = view_menu(state)
+                pause = command is not None
+            elif choice in ("2", "6", "7"):
+                part = choose_component(state, choice != "6")
                 if part:
-                    command = ({"1": "update", "5": "logs", "6": "uninstall"}[choice], part)
-            elif choice in ("2", "3"):
+                    command = ({"2": "update", "6": "logs", "7": "uninstall"}[choice], part)
+            elif choice in ("3", "4"):
                 part = choose_component(state)
                 if part == "api":
-                    command = ("restart" if choice == "3" else "stop" if active(SERVICE) else "start",)
+                    command = ("restart" if choice == "4" else "stop" if active(SERVICE) else "start",)
                 elif part == "panel":
-                    command = ("reload" if choice == "3" else
+                    command = ("reload" if choice == "4" else
                                "panel-start" if state.get("panel_paused") or not active(PANEL_SERVICE if state.get("standalone") else "nginx") else "panel-stop",)
-            elif choice == "4":
+            elif choice == "5":
                 command = config_menu(state)
             if command:
                 dispatch(parser.parse_args(command), parser)
+                if pause and sys.stdin.isatty():
+                    input("\n按回车返回主菜单...")
         except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, tarfile.TarError) as error:
             print(f"操作失败：{error}", file=sys.stderr)
         except (EOFError, KeyboardInterrupt):
