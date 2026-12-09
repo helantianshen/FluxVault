@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -43,6 +43,26 @@ export function LoginPage() {
 
   const activeStep = !connection.admin ? "connect" : step;
 
+  useEffect(() => {
+    if (!connection.admin || step !== "login") return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([
+      controller.signal,
+      AbortSignal.timeout(5000),
+    ]);
+    checkConnection(
+      { admin: connection.admin, public: connection.public },
+      signal,
+    ).catch((cause) => {
+      if (controller.signal.aborted) return;
+      setAdminUrl(connection.admin);
+      setPublicUrl(connection.public);
+      setError(errorMessage(cause));
+      setStep("connect");
+    });
+    return () => controller.abort();
+  }, [connection.admin, connection.public, step]);
+
   async function handleConnect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -65,7 +85,16 @@ export function LoginPage() {
         setStep("setup");
       }
     } catch (cause) {
-      setError(errorMessage(cause));
+      const message = errorMessage(cause);
+      if (
+        message.includes("无法连接管理 API") ||
+        message.includes("未返回 FluxVault")
+      ) {
+        setAdminUrl(connection.admin);
+        setPublicUrl(connection.public);
+        setStep("connect");
+      }
+      setError(message);
       setShake((count) => count + 1);
     } finally {
       setBusy(false);
@@ -106,7 +135,16 @@ export function LoginPage() {
       setPanelCredentials({ username, password: setupPassword });
       login(session.token, new Date(session.expiresAt).toISOString());
     } catch (cause) {
-      setError(errorMessage(cause));
+      const message = errorMessage(cause);
+      if (
+        message.includes("无法连接管理 API") ||
+        message.includes("未返回 FluxVault")
+      ) {
+        setAdminUrl(connection.admin);
+        setPublicUrl(connection.public);
+        setStep("connect");
+      }
+      setError(message);
       setShake((count) => count + 1);
     } finally {
       setBusy(false);
@@ -127,7 +165,16 @@ export function LoginPage() {
       });
       login(result.access_token, result.expires_at);
     } catch (cause) {
-      setError(errorMessage(cause));
+      const message = errorMessage(cause);
+      if (
+        message.includes("无法连接管理 API") ||
+        message.includes("未返回 FluxVault")
+      ) {
+        setAdminUrl(connection.admin);
+        setPublicUrl(connection.public);
+        setStep("connect");
+      }
+      setError(message);
       setShake((count) => count + 1);
     }
   });
@@ -297,69 +344,52 @@ export function LoginPage() {
           </form>
         )}
         {activeStep === "login" && (
-          <>
-            <form onSubmit={submit}>
-              <label className="field-label" htmlFor="username">
-                用户名
-              </label>
-              <input
-                id="username"
-                autoComplete="username"
-                {...form.register("username")}
-              />
-              <label className="field-label" htmlFor="password">
-                密码
-              </label>
-              <input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                {...form.register("password")}
-              />
-              {(error ||
-                form.formState.errors.password ||
-                form.formState.errors.username) && (
-                <motion.p
-                  key={shake}
-                  className="form-error"
-                  role="alert"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1, x: [0, -7, 7, -4, 4, 0] }}
-                  transition={{ duration: 0.32, ease: "easeInOut" }}
-                >
-                  {error ||
-                    form.formState.errors.password?.message ||
-                    form.formState.errors.username?.message}
-                </motion.p>
+          <form onSubmit={submit}>
+            <label className="field-label" htmlFor="username">
+              用户名
+            </label>
+            <input
+              id="username"
+              autoComplete="username"
+              {...form.register("username")}
+            />
+            <label className="field-label" htmlFor="password">
+              密码
+            </label>
+            <input
+              id="password"
+              type="password"
+              autoComplete="current-password"
+              {...form.register("password")}
+            />
+            {(error ||
+              form.formState.errors.password ||
+              form.formState.errors.username) && (
+              <motion.p
+                key={shake}
+                className="form-error"
+                role="alert"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, x: [0, -7, 7, -4, 4, 0] }}
+                transition={{ duration: 0.32, ease: "easeInOut" }}
+              >
+                {error ||
+                  form.formState.errors.password?.message ||
+                  form.formState.errors.username?.message}
+              </motion.p>
+            )}
+            <Button
+              className="login-submit"
+              disabled={form.formState.isSubmitting}
+              type="submit"
+            >
+              {form.formState.isSubmitting && (
+                <span className="spinner" aria-hidden="true" />
               )}
-              <Button
-                className="login-submit"
-                disabled={form.formState.isSubmitting}
-                type="submit"
-              >
-                {form.formState.isSubmitting && (
-                  <span className="spinner" aria-hidden="true" />
-                )}
-                {form.formState.isSubmitting ? "正在登录…" : "进入工作空间"}
-                {!form.formState.isSubmitting && <ArrowRight />}
-              </Button>
-            </form>
-            <div className="login-connection">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={form.formState.isSubmitting}
-                onClick={() => {
-                  setError("");
-                  setAdminUrl(connection.admin);
-                  setPublicUrl(connection.public);
-                  setStep("connect");
-                }}
-              >
-                更换 / 连接其他 API
-              </Button>
-            </div>
-          </>
+              {form.formState.isSubmitting ? "正在登录…" : "进入工作空间"}
+              {!form.formState.isSubmitting && <ArrowRight />}
+            </Button>
+          </form>
         )}
       </motion.main>
       <motion.footer

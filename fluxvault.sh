@@ -398,7 +398,7 @@ def provider_env(providers):
         raise ValueError("存储凭据配置必须是 JSON 对象。")
     for name, values in providers.items():
         if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", name) or name in {
-            "GIN_MODE", "FLUXVAULT_ADMIN_PASSWORD", "FLUXVAULT_JWT_SECRET", "CLOUDFLARE_API_TOKEN",
+            "GIN_MODE", "FLUXVAULT_ADMIN_PASSWORD", "FLUXVAULT_JWT_SECRET", "FLUXVAULT_NODE_KEY", "CLOUDFLARE_API_TOKEN",
         }:
             raise ValueError(f"无效的存储 Secret 引用：{name}")
         if not isinstance(values, dict):
@@ -614,6 +614,7 @@ def fresh_api(state):
         "public_address": "127.0.0.1:18080",
         "admin_address": "127.0.0.1:18081", "allowed_origin": allowed,
         "admin_username": ask("初始管理员用户名", "admin"), "admin_password": password,
+        "node_key": secrets.token_urlsafe(32),
         "jwt_secret": secrets.token_urlsafe(48), "jwt_hours": 12,
         "max_upload_mib": upload_mib,
         **database,
@@ -933,6 +934,7 @@ def config_menu(state):
             ("API 配置", ("config", "api")),
             ("查看管理员账号", ("admin",)),
             ("查看 API Key", ("api-keys",)),
+            ("生成／重置节点 API Key", ("node-key", "--reset")),
             ("重置管理员密码", ("admin", "--reset-password")),
             ("上传大小", ("upload-size",)),
             ("存储凭据", ("config", "providers")),
@@ -1178,12 +1180,32 @@ def manage(args, state):
             api["allowed_origin"] = entry
         apply(state, api, providers, restart)
         print(f"浏览器访问：http://服务器IP:{port}")
-    elif action in ("admin", "api-keys"):
+    elif action in ("admin", "api-keys", "node-key"):
         if not state.get("api"):
             raise RuntimeError("API 尚未安装。")
         command = ["runuser", "-u", "fluxvault", "--", str(APP / "fluxvault-api"), "-config", str(API)]
-        if action == "api-keys":
-            run(*command, "-list-api-keys")
+        if action == "node-key":
+            current_key = (api or {}).get("node_key", "")
+            if current_key and not args.reset:
+                print(f"节点连接 API Key（node_key）：{current_key}")
+            else:
+                new_key = secrets.token_urlsafe(32)
+                updated = {**(api or {}), "node_key": new_key}
+                atomic(API, json_bytes(updated), 0o640, gid)
+                run("systemctl", "restart", SERVICE)
+                ready(updated)
+                print(f"节点连接 API Key（node_key）：{new_key}")
+        elif action == "api-keys":
+            node_key = (api or {}).get("node_key", "")
+            print(f"节点连接 API Key（node_key）：{node_key or '未配置（运行 sudo fluxvault node-key 生成）'}")
+            res = subprocess.run(command + ["-list-api-keys"], text=True, capture_output=True, check=True)
+            lines = [line for line in res.stdout.splitlines() if line.strip()]
+            if lines:
+                print("公开 API Key：")
+                for line in lines:
+                    print(f"  {line}")
+            else:
+                print("公开 API Key：暂无")
         elif args.reset_password:
             password = ask_admin_password("新管理员密码")
             subprocess.run(command + ["-reset-admin-password"], input=password.encode("utf-8"), check=True)
@@ -1296,7 +1318,7 @@ def main():
         return
     parser = argparse.ArgumentParser(prog="fluxvault", description="安装和管理 Linux 上的 FluxVault API、面板与网关。")
     public_commands = ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop",
-                       "logs", "config", "admin", "api-keys", "panel", "port", "upload-size", "site", "telegram", "update", "source", "uninstall")
+                       "logs", "config", "admin", "api-keys", "node-key", "panel", "port", "upload-size", "site", "telegram", "update", "source", "uninstall")
     sub = parser.add_subparsers(dest="action", metavar="{" + ",".join(public_commands) + "}")
     for name in ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop"):
         sub.add_parser(name)
@@ -1312,7 +1334,9 @@ def main():
     ports.add_argument("part", nargs="?", choices=("api", "panel"))
     admin = sub.add_parser("admin", help="查看初始管理员账号或重置密码")
     admin.add_argument("--reset-password", action="store_true")
-    sub.add_parser("api-keys", help="查看 API Key 名称、前缀、权限和状态")
+    sub.add_parser("api-keys", help="查看节点连接 Key 与公开 API Key 列表")
+    node_key_cmd = sub.add_parser("node-key", help="查看或重新生成节点连接 API Key（node_key）")
+    node_key_cmd.add_argument("--reset", action="store_true")
     upload = sub.add_parser("upload-size", help="设置 API 单文件上传上限（MiB）")
     upload.add_argument("mib", nargs="?", type=upload_size)
     site = sub.add_parser("site", help="修改面板或 API 对外地址")
