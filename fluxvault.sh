@@ -1278,7 +1278,7 @@ def manage(args, state):
         if not state.get("api"):
             raise RuntimeError("API 尚未安装。")
         current_origin = (api or {}).get("allowed_origin", "")
-        raw_origin = ask("允许访问的面板完整地址（如 https://img.gyvv.top）", current_origin) if args.address is None else args.address
+        raw_origin = ask("允许访问的面板完整地址（如 https://panel.example.com）", current_origin) if args.address is None else args.address
         raw_origin = raw_origin.strip()
         if raw_origin != "same-origin" and not raw_origin.startswith("same-host:"):
             raw_origin = origin(raw_origin)
