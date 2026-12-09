@@ -624,7 +624,7 @@ def fresh_api(state):
 def ask_secret(label):
     if not sys.stdin.isatty():
         raise RuntimeError("请输入凭据前，请从交互式终端运行该命令。")
-    return getpass.getpass(f"{label}: ")
+    return masked_password(label)
 
 
 def masked_password(label):
@@ -942,62 +942,85 @@ def view_menu(state):
     return None
 
 
-def config_menu(state):
-    entries = []
-    if state.get("standalone"):
-        entries.extend((f"修改{label}端口", ("port", part))
-                       for part, label in (("panel", "面板"), ("api", "API")) if state.get(part))
-    if state.get("entry_port"):
-        entries.append(("修改对外端口", ("port",)))
-    if state.get("api"):
-        entries.extend([
-            ("API 配置", ("config", "api")),
-            ("生成／重置节点 API Key", ("node-key", "--reset")),
-            ("重置管理员密码", ("admin", "--reset-password")),
-            ("上传大小", ("upload-size",)),
-            ("存储凭据", ("config", "providers")),
-            ("Telegram 配置", ("telegram",)),
-        ])
-        if not state.get("standalone"):
-            entries.append(("API 对外地址和证书", None))
-    if state.get("panel"):
-        entries.append(("面板默认 API 地址", None))
-        if not state.get("standalone"):
-            entries.append(("面板站点地址和证书", None))
-    entries.append(("下载源（直连／默认加速／自定义）", ("source",)))
+def site_command(state, part):
+    old = state["api"]["admin"] if part == "api" else state["panel"]
+    address = origin(ask("对外地址", old))
+    options = ["site", part, address]
+
+    def certificate(value, prefix=""):
+        if value.startswith("https://"):
+            host = urlsplit(value).hostname
+            old_paths = state.get("certificates", {}).get(host, ["", ""])
+            cert = cert_path(ask(f"{host} 的 TLS 证书链路径", old_paths[0]))
+            key = cert_path(ask(f"{host} 的 TLS 私钥路径", old_paths[1]))
+            options.extend((f"--{prefix}cert", cert, f"--{prefix}key", key))
+
+    certificate(address)
+    if part == "api":
+        public = origin(ask("公开 API 地址", state["api"]["public"]))
+        options.extend(("--public", public))
+        if urlsplit(public).hostname != urlsplit(address).hostname or not address.startswith("https://"):
+            certificate(public, "public-")
+    return options
+
+
+def run_submenu(entries):
     for index, (label, _) in enumerate(entries, 1):
         print(f"{index} {label}")
     print("0 返回")
     choice = ask("选择", "0")
-    for index, (label, command) in enumerate(entries, 1):
-        if choice != str(index):
-            continue
-        if command:
-            return command
-        if label == "面板默认 API 地址":
+    for index, (_, action) in enumerate(entries, 1):
+        if choice == str(index):
+            return action() if callable(action) else action
+    return None
+
+
+def panel_settings_menu(state):
+    entries = []
+    if state.get("standalone") and state.get("panel"):
+        entries.append(("修改面板端口", ("port", "panel")))
+    if state.get("entry_port"):
+        entries.append(("修改对外端口", ("port",)))
+    if state.get("panel"):
+        def default_api():
             prior = state.get("defaults", {})
             admin = ask("默认管理 API 地址", prior.get("admin", ""))
             public = ask("默认公开 API 地址", prior.get("public", ""))
             return ("panel", "--admin", admin, "--public", public)
-        part = "api" if label.startswith("API") else "panel"
-        old = state["api"]["admin"] if part == "api" else state["panel"]
-        address = origin(ask("对外地址", old))
-        options = ["site", part, address]
-        def certificate(value, prefix=""):
-            if value.startswith("https://"):
-                host = urlsplit(value).hostname
-                old_paths = state.get("certificates", {}).get(host, ["", ""])
-                cert = cert_path(ask(f"{host} 的 TLS 证书链路径", old_paths[0]))
-                key = cert_path(ask(f"{host} 的 TLS 私钥路径", old_paths[1]))
-                options.extend((f"--{prefix}cert", cert, f"--{prefix}key", key))
-        certificate(address)
-        if part == "api":
-            public = origin(ask("公开 API 地址", state["api"]["public"]))
-            options.extend(("--public", public))
-            if urlsplit(public).hostname != urlsplit(address).hostname or not address.startswith("https://"):
-                certificate(public, "public-")
-        return options
-    return None
+
+        entries.append(("默认 API 地址", default_api))
+        if not state.get("standalone"):
+            entries.append(("面板站点地址和证书", lambda: site_command(state, "panel")))
+    return run_submenu(entries)
+
+
+def api_settings_menu(state):
+    entries = []
+    if state.get("standalone"):
+        entries.append(("修改 API 端口", ("port", "api")))
+    entries.extend([
+        ("允许的面板来源（allowed_origin）", ("origin",)),
+        ("生成／重置节点 API Key", ("node-key", "--reset")),
+        ("重置管理员密码", ("admin", "--reset-password")),
+        ("上传大小", ("upload-size",)),
+        ("存储凭据", ("config", "providers")),
+        ("Telegram 配置", ("telegram",)),
+    ])
+    if not state.get("standalone"):
+        entries.append(("API 对外地址和证书", lambda: site_command(state, "api")))
+    entries.append(("编辑完整 API 配置", ("config", "api")))
+    return run_submenu(entries)
+
+
+def config_menu(state):
+    groups = []
+    if state.get("panel") or state.get("entry_port"):
+        groups.append(("面板设置", lambda: panel_settings_menu(state)))
+    if state.get("api"):
+        groups.append(("API 设置", lambda: api_settings_menu(state)))
+    if len(groups) == 1:
+        return groups[0][1]()
+    return run_submenu(groups)
 
 
 def menu(parser):
@@ -1016,10 +1039,19 @@ def menu(parser):
             if choice == "1":
                 command = view_menu(state)
                 pause = command is not None
-            elif choice in ("2", "6", "7"):
+            elif choice == "2":
+                part = choose_component(state, True)
+                if part:
+                    current_source = state.get("download_source", {"mode": "direct"})
+                    chosen_source = ask_source(current_source)
+                    if chosen_source != current_source:
+                        state["download_source"] = chosen_source
+                        atomic(STATE, json_bytes(state), 0o600)
+                    command = ("update", part)
+            elif choice in ("6", "7"):
                 part = choose_component(state, choice != "6")
                 if part:
-                    command = ({"2": "update", "6": "logs", "7": "uninstall"}[choice], part)
+                    command = ({"6": "logs", "7": "uninstall"}[choice], part)
             elif choice in ("3", "4"):
                 part = choose_component(state)
                 if part == "api":
@@ -1242,6 +1274,17 @@ def manage(args, state):
             print("管理员密码已更新。")
         else:
             run(*command, "-show-admin")
+    elif action == "origin":
+        if not state.get("api"):
+            raise RuntimeError("API 尚未安装。")
+        current_origin = (api or {}).get("allowed_origin", "")
+        raw_origin = ask("允许访问的面板完整地址（如 https://img.gyvv.top）", current_origin) if args.address is None else args.address
+        raw_origin = raw_origin.strip()
+        if raw_origin != "same-origin" and not raw_origin.startswith("same-host:"):
+            raw_origin = origin(raw_origin)
+        updated = {**(api or {}), "allowed_origin": raw_origin}
+        apply(state, updated, providers, restart=True)
+        print(f"允许的面板来源已更新：{raw_origin}")
     elif action == "upload-size":
         if not state.get("api"):
             raise RuntimeError("API 尚未安装。")
@@ -1346,7 +1389,7 @@ def main():
         return
     parser = argparse.ArgumentParser(prog="fluxvault", description="安装和管理 Linux 上的 FluxVault API、面板与网关。")
     public_commands = ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop",
-                       "logs", "config", "admin", "api-keys", "node-key", "panel", "port", "upload-size", "site", "telegram", "update", "source", "uninstall")
+                       "logs", "config", "admin", "api-keys", "node-key", "origin", "panel", "port", "upload-size", "site", "telegram", "update", "source", "uninstall")
     sub = parser.add_subparsers(dest="action", metavar="{" + ",".join(public_commands) + "}")
     for name in ("status", "start", "stop", "restart", "reload", "panel-start", "panel-stop"):
         sub.add_parser(name)
@@ -1365,6 +1408,8 @@ def main():
     sub.add_parser("api-keys", help="查看节点连接 Key 与公开 API Key 列表")
     node_key_cmd = sub.add_parser("node-key", help="查看或重新生成节点连接 API Key（node_key）")
     node_key_cmd.add_argument("--reset", action="store_true")
+    origin_cmd = sub.add_parser("origin", help="设置允许访问 API 的面板来源（allowed_origin）")
+    origin_cmd.add_argument("address", nargs="?")
     upload = sub.add_parser("upload-size", help="设置 API 单文件上传上限（MiB）")
     upload.add_argument("mib", nargs="?", type=upload_size)
     site = sub.add_parser("site", help="修改面板或 API 对外地址")
