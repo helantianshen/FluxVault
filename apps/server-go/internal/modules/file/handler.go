@@ -462,17 +462,18 @@ func (h *Handler) DeleteFolder(c *gin.Context) {
 
 // ShareDTO 是分享记录的输出视图
 type ShareDTO struct {
-	ID        string     `json:"id"`
-	Code      string     `json:"code"`
-	Title     string     `json:"title"`
-	FileIDs   []string   `json:"file_ids"`
-	FileCount int        `json:"file_count"`
-	OwnerID   string     `json:"owner_id"`
-	Status    string     `json:"status"`
-	ExpiresAt *time.Time `json:"expires_at"`
-	RevokedAt *time.Time `json:"revoked_at"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID             string     `json:"id"`
+	Code           string     `json:"code"`
+	Title          string     `json:"title"`
+	FileIDs        []string   `json:"file_ids"`
+	FileCount      int        `json:"file_count"`
+	OwnerID        string     `json:"owner_id"`
+	Status         string     `json:"status"`
+	AllowVideoPlay bool       `json:"allow_video_play"`
+	ExpiresAt      *time.Time `json:"expires_at"`
+	RevokedAt      *time.Time `json:"revoked_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 func shareDTO(s Share) ShareDTO {
@@ -481,17 +482,18 @@ func shareDTO(s Share) ShareDTO {
 		ids = []string{}
 	}
 	return ShareDTO{
-		ID:        s.ID,
-		Code:      s.Code,
-		Title:     s.Title,
-		FileIDs:   ids,
-		FileCount: len(ids),
-		OwnerID:   s.OwnerID,
-		Status:    s.Status(time.Now().UTC()),
-		ExpiresAt: s.ExpiresAt,
-		RevokedAt: s.RevokedAt,
-		CreatedAt: s.CreatedAt,
-		UpdatedAt: s.UpdatedAt,
+		ID:             s.ID,
+		Code:           s.Code,
+		Title:          s.Title,
+		FileIDs:        ids,
+		FileCount:      len(ids),
+		OwnerID:        s.OwnerID,
+		Status:         s.Status(time.Now().UTC()),
+		AllowVideoPlay: s.AllowVideoPlay,
+		ExpiresAt:      s.ExpiresAt,
+		RevokedAt:      s.RevokedAt,
+		CreatedAt:      s.CreatedAt,
+		UpdatedAt:      s.UpdatedAt,
 	}
 }
 
@@ -514,14 +516,19 @@ func (h *Handler) ListShares(c *gin.Context) {
 // POST /admin/v1/shares
 func (h *Handler) CreateShare(c *gin.Context) {
 	var body struct {
-		Title     string     `json:"title"`
-		FileIDs   []string   `json:"file_ids"`
-		ExpiresAt *time.Time `json:"expires_at"`
+		Title          string     `json:"title"`
+		FileIDs        []string   `json:"file_ids"`
+		ExpiresAt      *time.Time `json:"expires_at"`
+		AllowVideoPlay *bool      `json:"allow_video_play"`
 	}
 	if !httpx.Decode(c, &body) {
 		return
 	}
-	share, err := h.service.CreateShare(c.Request.Context(), middleware.Principal(c), body.Title, body.FileIDs, body.ExpiresAt)
+	allowVideo := true
+	if body.AllowVideoPlay != nil {
+		allowVideo = *body.AllowVideoPlay
+	}
+	share, err := h.service.CreateShare(c.Request.Context(), middleware.Principal(c), body.Title, body.FileIDs, body.ExpiresAt, allowVideo)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -567,7 +574,16 @@ func (h *Handler) UpdateShare(c *gin.Context) {
 		}
 		revoked = &b
 	}
-	share, err := h.service.UpdateShare(c.Request.Context(), middleware.Principal(c), c.Param("id"), title, setExpires, expiresAt, revoked)
+	var allowVideoPlay *bool
+	if v, ok := raw["allow_video_play"]; ok {
+		var b bool
+		if err := json.Unmarshal(v, &b); err != nil {
+			httpx.Error(c, fault.New("invalid_request", "请求 JSON 格式或字段无效"))
+			return
+		}
+		allowVideoPlay = &b
+	}
+	share, err := h.service.UpdateShare(c.Request.Context(), middleware.Principal(c), c.Param("id"), title, setExpires, expiresAt, revoked, allowVideoPlay)
 	if err != nil {
 		httpx.Error(c, err)
 		return

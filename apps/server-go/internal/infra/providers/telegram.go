@@ -89,22 +89,43 @@ func buildTelegramCaption(ctx context.Context, id string, size int64) string {
 	return caption
 }
 
-// upload 将文件作为静默文档发送到目标 chat，保存可用于取回的 file_id
+func telegramUploadTarget(ctx context.Context, id string) (filename string, isVideo bool) {
+	info, _ := storage.UploadInfoFromContext(ctx)
+	ext := strings.ToLower(filepath.Ext(info.Name))
+	if len(ext) > 12 || strings.ContainsAny(ext, `/\`) {
+		ext = ""
+	}
+	switch ext {
+	case ".mp4", ".mov", ".m4v", ".webm":
+		isVideo = true
+	}
+	return id + ext, isVideo
+}
+
+// upload 发送文件到目标 chat（图片/普通文件走无损 sendDocument 并保留扩展名以生成缩略图，视频走可流式预览的 sendVideo）
 func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, size int64) (string, error) {
+	filename, isVideo := telegramUploadTarget(ctx, id)
+	method := "sendDocument"
+	field := "document"
+	fields := map[string]string{
+		"chat_id":              a.config.ChatID,
+		"disable_notification": "true",
+		"caption":              buildTelegramCaption(ctx, id, size),
+	}
+	if isVideo {
+		method = "sendVideo"
+		field = "video"
+		fields["supports_streaming"] = "true"
+	}
 	// Only multipart headers and the closing boundary are buffered.
 	var framing bytes.Buffer
 	w := multipart.NewWriter(&framing)
-	for name, value := range map[string]string{
-		"chat_id":                        a.config.ChatID,
-		"disable_content_type_detection": "true",
-		"disable_notification":           "true",
-		"caption":                        buildTelegramCaption(ctx, id, size),
-	} {
+	for name, value := range fields {
 		if err := w.WriteField(name, value); err != nil {
 			return "", err
 		}
 	}
-	if _, err := w.CreateFormFile("document", id); err != nil {
+	if _, err := w.CreateFormFile(field, filename); err != nil {
 		return "", err
 	}
 	offset := framing.Len()
@@ -112,7 +133,7 @@ func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, 
 		return "", err
 	}
 	payload := io.MultiReader(bytes.NewReader(framing.Bytes()[:offset]), body, bytes.NewReader(framing.Bytes()[offset:]))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/bot"+a.config.BotToken+"/sendDocument", payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/bot"+a.config.BotToken+"/"+method, payload)
 	if err != nil {
 		return "", err
 	}
@@ -129,12 +150,22 @@ func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, 
 			Document struct {
 				FileID string `json:"file_id"`
 			} `json:"document"`
+			Video struct {
+				FileID string `json:"file_id"`
+			} `json:"video"`
 		} `json:"result"`
 	}
-	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 256<<10)).Decode(&result) != nil || !result.OK || result.Result.Document.FileID == "" {
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 256<<10)).Decode(&result) != nil || !result.OK {
 		return "", storageError()
 	}
-	return result.Result.Document.FileID, nil
+	fileID := result.Result.Document.FileID
+	if fileID == "" {
+		fileID = result.Result.Video.FileID
+	}
+	if fileID == "" {
+		return "", storageError()
+	}
+	return fileID, nil
 }
 
 // download 通过 getFile 重新取得安全相对路径，仅在服务端使用含 Token 的下载地址

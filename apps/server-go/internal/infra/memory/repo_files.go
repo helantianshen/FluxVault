@@ -334,8 +334,8 @@ func (s *fileRepository) CreateShare(_ context.Context, share file.Share) error 
 	return nil
 }
 
-// UpdateShare 更新分享标题、有效期或停止状态
-func (s *fileRepository) UpdateShare(_ context.Context, id string, title *string, setExpires bool, expiresAt *time.Time, revoked *bool) (file.Share, error) {
+// UpdateShare 更新分享标题、有效期、视频播放权限或停止状态
+func (s *fileRepository) UpdateShare(_ context.Context, id string, title *string, setExpires bool, expiresAt *time.Time, revoked *bool, allowVideoPlay *bool) (file.Share, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item, ok := s.shares[id]
@@ -347,6 +347,9 @@ func (s *fileRepository) UpdateShare(_ context.Context, id string, title *string
 	}
 	if setExpires {
 		item.ExpiresAt = expiresAt
+	}
+	if allowVideoPlay != nil {
+		item.AllowVideoPlay = *allowVideoPlay
 	}
 	if revoked != nil {
 		if *revoked {

@@ -35,6 +35,11 @@ export function UploadDialog({
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
+  const [progress, setProgress] = useState<{
+    loaded: number;
+    total: number;
+    percent: number;
+  } | null>(null);
   const form = useForm<UploadForm>({
     defaultValues: { instance: "s3-main", visibility: "private" },
   });
@@ -58,28 +63,35 @@ export function UploadDialog({
         visibility: values.visibility,
       });
       if (folderId) params.set("folder_id", folderId);
-      return client.request<VaultFile>(`/files?${params}`, {
-        method: "POST",
-        body: file,
-        headers: {
-          "Content-Type":
-            file.type ||
-            (/\.heic$/i.test(file.name)
-              ? "image/heic"
-              : /\.heif$/i.test(file.name)
-                ? "image/heif"
-                : "application/octet-stream"),
+      setProgress({ loaded: 0, total: file.size, percent: 0 });
+      const contentType =
+        file.type ||
+        (/\.heic$/i.test(file.name)
+          ? "image/heic"
+          : /\.heif$/i.test(file.name)
+            ? "image/heif"
+            : "application/octet-stream");
+      return client.uploadWithProgress<VaultFile>(
+        `/files?${params}`,
+        file,
+        contentType,
+        (loaded, total) => {
+          const percent =
+            total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+          setProgress({ loaded, total, percent });
         },
-      });
+      );
     },
     onSuccess: (result) => {
       void cache.invalidateQueries({ queryKey: ["files"] });
       toast.success("文件上传完成");
       onUploaded(result);
       setFile(null);
+      setProgress(null);
       onOpenChange(false);
     },
     onError: (error) => {
+      setProgress(null);
       setError(
         errorMessage(error) +
           (error instanceof ApiError && error.fileID
@@ -202,10 +214,15 @@ export function UploadDialog({
           <div className="upload-progress" role="status">
             <p>
               <span />
-              正在上传并确认文件，请稍候…
+              {progress && progress.percent < 100
+                ? `正在上传 ${progress.percent}%（${formatBytes(progress.loaded)} / ${formatBytes(progress.total)}）`
+                : "文件已发送至节点，正在等待后端确认入库…"}
             </p>
             <div className="progress-track" aria-hidden="true">
-              <div className="progress-fill" />
+              <div
+                className="progress-fill is-determinate"
+                style={{ width: `${progress?.percent ?? 0}%` }}
+              />
             </div>
           </div>
         )}

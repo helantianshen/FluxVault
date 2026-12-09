@@ -29,6 +29,7 @@ export const shareDTO = (s: Share) => ({
   file_count: s.fileIDs.length,
   owner_id: s.ownerID,
   status: shareStatus(s),
+  allow_video_play: s.allowVideoPlay,
   expires_at: s.expiresAt,
   revoked_at: s.revokedAt,
   created_at: s.createdAt,

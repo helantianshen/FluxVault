@@ -35,6 +35,7 @@ export interface FileRepository {
       title?: string;
       setExpires?: boolean;
       expiresAt?: string | null;
+      allowVideoPlay?: boolean;
       revoked?: boolean;
     },
   ): Promise<Share>;

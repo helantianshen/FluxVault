@@ -183,6 +183,8 @@ export function filesRepository(state: MemoryState): FileRepository {
       if (!share) throw notFound();
       if (patch.title !== undefined) share.title = patch.title;
       if (patch.setExpires) share.expiresAt = patch.expiresAt ?? null;
+      if (patch.allowVideoPlay !== undefined)
+        share.allowVideoPlay = patch.allowVideoPlay;
       if (patch.revoked !== undefined) {
         share.revokedAt = patch.revoked ? new Date().toISOString() : null;
       }

@@ -348,7 +348,7 @@ func (s *Service) ListShares(ctx context.Context, p identity.Principal) ([]Share
 }
 
 // CreateShare 校验目标文件并生成带可选有效期的分享记录
-func (s *Service) CreateShare(ctx context.Context, p identity.Principal, title string, fileIDs []string, expiresAt *time.Time) (Share, error) {
+func (s *Service) CreateShare(ctx context.Context, p identity.Principal, title string, fileIDs []string, expiresAt *time.Time, allowVideoPlay bool) (Share, error) {
 	if len(fileIDs) == 0 || len(fileIDs) > 50 {
 		return Share{}, fault.New("invalid_request", "请选择 1 至 50 个文件进行分享")
 	}
@@ -397,14 +397,15 @@ func (s *Service) CreateShare(ctx context.Context, p identity.Principal, title s
 		exp = &t
 	}
 	share := Share{
-		ID:        uuid.NewString(),
-		Code:      code,
-		Title:     cleanTitle,
-		FileIDs:   unique,
-		OwnerID:   p.Owner(),
-		ExpiresAt: exp,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:             uuid.NewString(),
+		Code:           code,
+		Title:          cleanTitle,
+		FileIDs:        unique,
+		OwnerID:        p.Owner(),
+		AllowVideoPlay: allowVideoPlay,
+		ExpiresAt:      exp,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 	if err := s.fileRepo.CreateShare(ctx, share); err != nil {
 		return Share{}, err
@@ -417,8 +418,8 @@ func (s *Service) GetPublicShareByCode(ctx context.Context, code string) (Share,
 	return s.fileRepo.FindShareByCode(ctx, code)
 }
 
-// UpdateShare 修改分享标题、有效期或停止/恢复状态
-func (s *Service) UpdateShare(ctx context.Context, p identity.Principal, id string, title *string, setExpires bool, expiresAt *time.Time, revoked *bool) (Share, error) {
+// UpdateShare 修改分享标题、有效期、视频播放权限或停止/恢复状态
+func (s *Service) UpdateShare(ctx context.Context, p identity.Principal, id string, title *string, setExpires bool, expiresAt *time.Time, revoked *bool, allowVideoPlay *bool) (Share, error) {
 	existing, err := s.fileRepo.FindShare(ctx, id)
 	if err != nil {
 		return Share{}, err
@@ -439,7 +440,7 @@ func (s *Service) UpdateShare(ctx context.Context, p identity.Principal, id stri
 		t := expiresAt.UTC()
 		exp = &t
 	}
-	return s.fileRepo.UpdateShare(ctx, id, cleanTitle, setExpires, exp, revoked)
+	return s.fileRepo.UpdateShare(ctx, id, cleanTitle, setExpires, exp, revoked, allowVideoPlay)
 }
 
 // DeleteShare 删除分享记录

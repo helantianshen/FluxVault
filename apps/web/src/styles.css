@@ -2090,18 +2090,23 @@ tbody tr:nth-child(12) td {
   color: #245fce;
 }
 .progress-track {
-  height: 3px;
+  height: 6px;
   margin-top: 10px;
-  border-radius: 3px;
-  background: #dbe7f8;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
   overflow: hidden;
 }
 .progress-fill {
   width: 40%;
   height: 100%;
-  border-radius: 3px;
+  border-radius: 999px;
   background: var(--accent);
   animation: progress-slide 1.2s var(--ease) infinite;
+}
+.progress-fill.is-determinate {
+  animation: none;
+  transition: width 0.15s ease;
 }
 .spinner {
   width: 13px;

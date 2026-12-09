@@ -102,6 +102,7 @@ components:
         - file_count
         - owner_id
         - status
+        - allow_video_play
         - expires_at
         - revoked_at
         - created_at
@@ -131,6 +132,8 @@ components:
             - active
             - expired
             - revoked
+        allow_video_play:
+          type: boolean
         expires_at:
           anyOf:
             - *a1

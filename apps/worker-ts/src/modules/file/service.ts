@@ -258,7 +258,12 @@ export class Files {
   }
   async createShare(
     p: Principal,
-    input: { title?: string; fileIDs: string[]; expiresAt?: string | null },
+    input: {
+      title?: string;
+      fileIDs: string[];
+      expiresAt?: string | null;
+      allowVideoPlay?: boolean;
+    },
   ) {
     const unique: string[] = [];
     const seen = new Set<string>();
@@ -295,6 +300,7 @@ export class Files {
       title: cleanTitle,
       fileIDs: unique,
       ownerID: owner(p),
+      allowVideoPlay: input.allowVideoPlay ?? true,
       expiresAt: input.expiresAt
         ? new Date(input.expiresAt).toISOString()
         : null,
@@ -315,6 +321,7 @@ export class Files {
       title?: string;
       setExpires?: boolean;
       expiresAt?: string | null;
+      allowVideoPlay?: boolean;
       revoked?: boolean;
     },
   ) {

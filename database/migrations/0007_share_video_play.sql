@@ -1,0 +1,1 @@
+ALTER TABLE shares ADD COLUMN allow_video_play INTEGER NOT NULL DEFAULT 1;

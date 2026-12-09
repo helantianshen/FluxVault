@@ -17,7 +17,116 @@ const imageTypes = new Set([
   "image/bmp",
 ]);
 
-/** 对就绪文件按内容尝试预览，点击图片放大后可在弹窗内切换查看原图 */
+function isVideoFile(file: VaultFile): boolean {
+  return (
+    file.content_type.startsWith("video/") ||
+    /\.(mp4|webm|mov|m4v|ogg)$/i.test(file.name)
+  );
+}
+
+function VideoPreview({
+  file,
+  client,
+}: {
+  file: VaultFile;
+  client: ApiClient;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [modalOpen, setModalOpen] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectURL = "";
+    setLoading(true);
+    setError("");
+    client
+      .download(file.id, controller.signal)
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        objectURL = URL.createObjectURL(blob);
+        setUrl(objectURL);
+        setLoading(false);
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        setError(errorMessage(cause));
+        setLoading(false);
+      });
+    return () => {
+      controller.abort();
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [client, file.id, file.updated_at]);
+
+  if (loading) {
+    return (
+      <div className="detail-preview is-loading" aria-busy="true">
+        <span>正在加载视频预览…</span>
+      </div>
+    );
+  }
+  if (error || !url) {
+    return (
+      <div className="detail-preview is-error">
+        <span>{error || "无法加载视频"}</span>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="detail-preview">
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          src={url}
+          style={{
+            width: "100%",
+            maxHeight: 220,
+            borderRadius: 8,
+            background: "#000",
+          }}
+        />
+        <button
+          type="button"
+          className="preview-enlarge"
+          aria-label="放大播放视频"
+          onClick={() => setModalOpen(true)}
+        >
+          <Maximize2 />
+          放大播放
+        </button>
+      </div>
+      <Dialog
+        open={modalOpen}
+        onOpenChange={setModalOpen}
+        title={file.name}
+        description="视频播放"
+        className="image-lightbox-dialog"
+      >
+        {modalOpen && (
+          <video
+            controls
+            autoPlay
+            playsInline
+            src={url}
+            style={{
+              width: "min(84vw, 920px)",
+              maxHeight: "74vh",
+              borderRadius: 8,
+              background: "#000",
+            }}
+          />
+        )}
+      </Dialog>
+    </>
+  );
+}
+
+/** 对就绪文件按内容尝试预览，点击图片放大后可在弹窗内切换查看原图，视频支持直接播放 */
 export function ImagePreview({
   file,
   client: overrideClient,
@@ -32,6 +141,9 @@ export function ImagePreview({
   const [original, setOriginal] = useState(false);
 
   if (file.state !== "ready") return null;
+  if (isVideoFile(file)) {
+    return <VideoPreview file={file} client={client} />;
+  }
 
   return (
     <>

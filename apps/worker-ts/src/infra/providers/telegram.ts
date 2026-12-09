@@ -48,11 +48,32 @@ export class TelegramAdapter implements Adapter {
   }
   async upload(id: string, body: Uint8Array<ArrayBuffer>, meta?: UploadMeta) {
     const caption = buildTelegramCaption(id, body.byteLength, meta);
+    const rawName = meta?.name ?? "";
+    const dot = rawName.lastIndexOf(".");
+    const ext =
+      dot > 0 && rawName.length - dot <= 12
+        ? rawName.slice(dot).toLowerCase()
+        : "";
+    const filename = `${id}${ext}`;
+    const isVideo = [".mp4", ".mov", ".m4v", ".webm"].includes(ext);
+    if (isVideo) {
+      const result = await this.client.sendVideo(
+        this.config.chat_id,
+        new InputFile(body, filename),
+        {
+          supports_streaming: true,
+          disable_notification: true,
+          caption,
+        },
+      );
+      const fileID = result.video?.file_id;
+      if (!fileID) throw storageError();
+      return fileID;
+    }
     const result = await this.client.sendDocument(
       this.config.chat_id,
-      new InputFile(body, id),
+      new InputFile(body, filename),
       {
-        disable_content_type_detection: true,
         disable_notification: true,
         caption,
       },

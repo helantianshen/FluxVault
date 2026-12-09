@@ -52,15 +52,16 @@ type Page = pagination.Page[File]
 
 // Share 记录可控的公开分享链接及有效期状态
 type Share struct {
-	ID        string
-	Code      string
-	Title     string
-	FileIDs   []string
-	OwnerID   string
-	ExpiresAt *time.Time
-	RevokedAt *time.Time
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID             string
+	Code           string
+	Title          string
+	FileIDs        []string
+	OwnerID        string
+	AllowVideoPlay bool
+	ExpiresAt      *time.Time
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // Status 计算分享记录当前是否有效、已过期或已停止

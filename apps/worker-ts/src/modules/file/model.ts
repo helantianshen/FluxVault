@@ -31,6 +31,7 @@ export interface Share {
   title: string;
   fileIDs: string[];
   ownerID: string;
+  allowVideoPlay: boolean;
   expiresAt: string | null;
   revokedAt: string | null;
   createdAt: string;

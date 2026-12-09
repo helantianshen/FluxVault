@@ -293,12 +293,13 @@ export function filesRepository(db: Database): FileRepository {
         title: string;
         file_ids_json: string;
         owner_id: string;
+        allow_video_play: number;
         expires_at: string | null;
         revoked_at: string | null;
         created_at: string;
         updated_at: string;
       }>(
-        `SELECT id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,expires_at,revoked_at,created_at,updated_at FROM shares WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC`,
+        `SELECT id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,allow_video_play,expires_at,revoked_at,created_at,updated_at FROM shares WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC`,
         ...params,
       );
       return rows.map((r) => ({
@@ -307,6 +308,7 @@ export function filesRepository(db: Database): FileRepository {
         title: r.title,
         fileIDs: JSON.parse(r.file_ids_json) as string[],
         ownerID: r.owner_id,
+        allowVideoPlay: r.allow_video_play !== 0,
         expiresAt: r.expires_at,
         revokedAt: r.revoked_at,
         createdAt: r.created_at,
@@ -320,12 +322,13 @@ export function filesRepository(db: Database): FileRepository {
         title: string;
         file_ids_json: string;
         owner_id: string;
+        allow_video_play: number;
         expires_at: string | null;
         revoked_at: string | null;
         created_at: string;
         updated_at: string;
       }>(
-        `SELECT id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,expires_at,revoked_at,created_at,updated_at FROM shares WHERE id=?`,
+        `SELECT id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,allow_video_play,expires_at,revoked_at,created_at,updated_at FROM shares WHERE id=?`,
         id,
       );
       const r = rows[0];
@@ -336,6 +339,7 @@ export function filesRepository(db: Database): FileRepository {
         title: r.title,
         fileIDs: JSON.parse(r.file_ids_json) as string[],
         ownerID: r.owner_id,
+        allowVideoPlay: r.allow_video_play !== 0,
         expiresAt: r.expires_at,
         revokedAt: r.revoked_at,
         createdAt: r.created_at,
@@ -349,12 +353,13 @@ export function filesRepository(db: Database): FileRepository {
         title: string;
         file_ids_json: string;
         owner_id: string;
+        allow_video_play: number;
         expires_at: string | null;
         revoked_at: string | null;
         created_at: string;
         updated_at: string;
       }>(
-        `SELECT id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,expires_at,revoked_at,created_at,updated_at FROM shares WHERE code=?`,
+        `SELECT id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,allow_video_play,expires_at,revoked_at,created_at,updated_at FROM shares WHERE code=?`,
         code,
       );
       const r = rows[0];
@@ -365,6 +370,7 @@ export function filesRepository(db: Database): FileRepository {
         title: r.title,
         fileIDs: JSON.parse(r.file_ids_json) as string[],
         ownerID: r.owner_id,
+        allowVideoPlay: r.allow_video_play !== 0,
         expiresAt: r.expires_at,
         revokedAt: r.revoked_at,
         createdAt: r.created_at,
@@ -376,12 +382,13 @@ export function filesRepository(db: Database): FileRepository {
         ? share.ownerID.slice(5)
         : null;
       await db.query(
-        `INSERT INTO shares(id,code,title,file_ids_json,owner_user_id,expires_at,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO shares(id,code,title,file_ids_json,owner_user_id,allow_video_play,expires_at,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
         share.id,
         share.code,
         share.title,
         JSON.stringify(share.fileIDs),
         ownerUserID,
+        share.allowVideoPlay ? 1 : 0,
         share.expiresAt,
         share.revokedAt,
         share.createdAt,
@@ -399,6 +406,10 @@ export function filesRepository(db: Database): FileRepository {
         sets.push("expires_at=?");
         params.push(patch.expiresAt ?? null);
       }
+      if (patch.allowVideoPlay !== undefined) {
+        sets.push("allow_video_play=?");
+        params.push(patch.allowVideoPlay ? 1 : 0);
+      }
       if (patch.revoked !== undefined) {
         sets.push("revoked_at=?");
         params.push(patch.revoked ? new Date().toISOString() : null);
@@ -410,12 +421,13 @@ export function filesRepository(db: Database): FileRepository {
         title: string;
         file_ids_json: string;
         owner_id: string;
+        allow_video_play: number;
         expires_at: string | null;
         revoked_at: string | null;
         created_at: string;
         updated_at: string;
       }>(
-        `UPDATE shares SET ${sets.join(",")} WHERE id=? RETURNING id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,expires_at,revoked_at,created_at,updated_at`,
+        `UPDATE shares SET ${sets.join(",")} WHERE id=? RETURNING id,code,title,file_ids_json,COALESCE('user:' || owner_user_id,'system') AS owner_id,allow_video_play,expires_at,revoked_at,created_at,updated_at`,
         ...params,
       );
       const r = rows[0];
@@ -426,6 +438,7 @@ export function filesRepository(db: Database): FileRepository {
         title: r.title,
         fileIDs: JSON.parse(r.file_ids_json) as string[],
         ownerID: r.owner_id,
+        allowVideoPlay: r.allow_video_play !== 0,
         expiresAt: r.expires_at,
         revokedAt: r.revoked_at,
         createdAt: r.created_at,

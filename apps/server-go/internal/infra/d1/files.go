@@ -329,18 +329,19 @@ func (r *fileRepository) DeleteFolder(ctx context.Context, id string) error {
 }
 
 type shareRow struct {
-	ID          string
-	Code        string
-	Title       string
-	FileIDsJSON string
-	OwnerID     string
-	ExpiresAt   *time.Time
-	RevokedAt   *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID             string
+	Code           string
+	Title          string
+	FileIDsJSON    string
+	OwnerID        string
+	AllowVideoPlay int
+	ExpiresAt      *time.Time
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
-const shareColumns = `id AS ID,code AS Code,title AS Title,file_ids_json AS FileIDsJSON,COALESCE('user:' || owner_user_id,'system') AS OwnerID,expires_at AS ExpiresAt,revoked_at AS RevokedAt,created_at AS CreatedAt,updated_at AS UpdatedAt`
+const shareColumns = `id AS ID,code AS Code,title AS Title,file_ids_json AS FileIDsJSON,COALESCE('user:' || owner_user_id,'system') AS OwnerID,allow_video_play AS AllowVideoPlay,expires_at AS ExpiresAt,revoked_at AS RevokedAt,created_at AS CreatedAt,updated_at AS UpdatedAt`
 
 func decodeShare(row shareRow) (file.Share, error) {
 	var ids []string
@@ -348,15 +349,16 @@ func decodeShare(row shareRow) (file.Share, error) {
 		return file.Share{}, failure()
 	}
 	return file.Share{
-		ID:        row.ID,
-		Code:      row.Code,
-		Title:     row.Title,
-		FileIDs:   ids,
-		OwnerID:   row.OwnerID,
-		ExpiresAt: row.ExpiresAt,
-		RevokedAt: row.RevokedAt,
-		CreatedAt: row.CreatedAt,
-		UpdatedAt: row.UpdatedAt,
+		ID:             row.ID,
+		Code:           row.Code,
+		Title:          row.Title,
+		FileIDs:        ids,
+		OwnerID:        row.OwnerID,
+		AllowVideoPlay: row.AllowVideoPlay != 0,
+		ExpiresAt:      row.ExpiresAt,
+		RevokedAt:      row.RevokedAt,
+		CreatedAt:      row.CreatedAt,
+		UpdatedAt:      row.UpdatedAt,
 	}, nil
 }
 
@@ -425,15 +427,19 @@ func (r *fileRepository) CreateShare(ctx context.Context, share file.Share) erro
 	if share.ExpiresAt != nil {
 		exp = share.ExpiresAt.UTC().Format(time.RFC3339Nano)
 	}
+	allowInt := 0
+	if share.AllowVideoPlay {
+		allowInt = 1
+	}
 	_, err = r.execute(ctx, statement{
-		"INSERT INTO shares(id,code,title,file_ids_json,owner_user_id,expires_at,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-		[]any{share.ID, share.Code, share.Title, string(idsJSON), ownerUser, exp, nil, share.CreatedAt.UTC().Format(time.RFC3339Nano), share.UpdatedAt.UTC().Format(time.RFC3339Nano)},
+		"INSERT INTO shares(id,code,title,file_ids_json,owner_user_id,allow_video_play,expires_at,revoked_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+		[]any{share.ID, share.Code, share.Title, string(idsJSON), ownerUser, allowInt, exp, nil, share.CreatedAt.UTC().Format(time.RFC3339Nano), share.UpdatedAt.UTC().Format(time.RFC3339Nano)},
 	})
 	return err
 }
 
-// UpdateShare 更新分享标题、有效期或停止状态
-func (r *fileRepository) UpdateShare(ctx context.Context, id string, title *string, setExpires bool, expiresAt *time.Time, revoked *bool) (file.Share, error) {
+// UpdateShare 更新分享标题、有效期、视频播放权限或停止状态
+func (r *fileRepository) UpdateShare(ctx context.Context, id string, title *string, setExpires bool, expiresAt *time.Time, revoked *bool, allowVideoPlay *bool) (file.Share, error) {
 	sets := []string{"updated_at=?"}
 	params := []any{now()}
 	if title != nil {
@@ -446,6 +452,14 @@ func (r *fileRepository) UpdateShare(ctx context.Context, id string, title *stri
 			params = append(params, expiresAt.UTC().Format(time.RFC3339Nano))
 		} else {
 			params = append(params, nil)
+		}
+	}
+	if allowVideoPlay != nil {
+		sets = append(sets, "allow_video_play=?")
+		if *allowVideoPlay {
+			params = append(params, 1)
+		} else {
+			params = append(params, 0)
 		}
 	}
 	if revoked != nil {

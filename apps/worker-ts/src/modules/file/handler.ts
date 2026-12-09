@@ -243,6 +243,7 @@ export function fileRoutes(
       title: body.title,
       fileIDs: body.file_ids,
       expiresAt: body.expires_at ?? null,
+      allowVideoPlay: body.allow_video_play,
     });
     return c.json(shareDTO(share), 201);
   });
@@ -255,6 +256,7 @@ export function fileRoutes(
         title: body.title,
         setExpires: "expires_at" in body,
         expiresAt: body.expires_at ?? null,
+        allowVideoPlay: body.allow_video_play,
         revoked: body.revoked,
       },
     );

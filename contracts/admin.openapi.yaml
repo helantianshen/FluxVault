@@ -420,6 +420,8 @@ paths:
                     - type: string
                       format: date-time
                     - type: "null"
+                allow_video_play:
+                  type: boolean
       responses:
         "201":
           description: 创建成功
@@ -452,6 +454,8 @@ paths:
                     - type: string
                       format: date-time
                     - type: "null"
+                allow_video_play:
+                  type: boolean
                 revoked:
                   type: boolean
       responses:

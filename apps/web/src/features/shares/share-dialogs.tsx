@@ -90,9 +90,15 @@ export function CreateShareDialog({
   const sameNodeFiles = primaryNode
     ? readyPublic.filter((item) => item.node.id === primaryNode.id)
     : [];
+  const hasVideo = sameNodeFiles.some(
+    (item) =>
+      item.file.content_type.startsWith("video/") ||
+      /\.(mp4|webm|mov|m4v|ogg)$/i.test(item.file.name),
+  );
 
   const [title, setTitle] = useState("");
   const [preset, setPreset] = useState<ExpiryPreset>("forever");
+  const [allowVideoPlay, setAllowVideoPlay] = useState(true);
   const [customTime, setCustomTime] = useState(() =>
     toLocalDateTimeInput(null),
   );
@@ -108,6 +114,7 @@ export function CreateShareDialog({
           : `${first} 等 ${sameNodeFiles.length} 个文件`,
       );
       setPreset("forever");
+      setAllowVideoPlay(true);
       setCustomTime(toLocalDateTimeInput(null));
       setError("");
     }
@@ -126,6 +133,7 @@ export function CreateShareDialog({
         title: title.trim() || undefined,
         file_ids: sameNodeFiles.map((item) => item.file.id),
         expires_at: expiresAt,
+        allow_video_play: allowVideoPlay,
       });
       const publicOrigin = primaryNode.public || primaryNode.admin;
       const url = new URL(`/g/${share.code}`, publicOrigin).href;
@@ -194,6 +202,24 @@ export function CreateShareDialog({
                 />
               </>
             )}
+            {hasVideo && (
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  fontSize: 13,
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={allowVideoPlay}
+                  onChange={(e) => setAllowVideoPlay(e.target.checked)}
+                />
+                允许在分享页直接播放视频（取消勾选则仅允许下载）
+              </label>
+            )}
             {skipped > 0 && (
               <p className="muted-note">
                 已跳过 {skipped} 个私有、未就绪或跨节点文件。
@@ -244,6 +270,9 @@ export function EditShareExpiryDialog({
 }) {
   const [title, setTitle] = useState(item?.share.title ?? "");
   const [preset, setPreset] = useState<ExpiryPreset>("forever");
+  const [allowVideoPlay, setAllowVideoPlay] = useState(
+    item?.share.allow_video_play ?? true,
+  );
   const [customTime, setCustomTime] = useState(() =>
     toLocalDateTimeInput(null),
   );
@@ -253,6 +282,7 @@ export function EditShareExpiryDialog({
   useEffect(() => {
     if (open && item) {
       setTitle(item.share.title);
+      setAllowVideoPlay(item.share.allow_video_play);
       if (item.share.expires_at) {
         setPreset("custom");
         setCustomTime(toLocalDateTimeInput(item.share.expires_at));
@@ -274,6 +304,7 @@ export function EditShareExpiryDialog({
       await item.client.json<Share>(`/shares/${item.share.id}`, "PATCH", {
         title: title.trim(),
         expires_at: expiresAt,
+        allow_video_play: allowVideoPlay,
       });
       toast.success("分享设置已更新");
       onOpenChange(false);
@@ -331,6 +362,22 @@ export function EditShareExpiryDialog({
             />
           </>
         )}
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 13,
+            cursor: "pointer",
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={allowVideoPlay}
+            onChange={(e) => setAllowVideoPlay(e.target.checked)}
+          />
+          允许在分享页直接播放视频
+        </label>
         {error && (
           <p className="field-error" role="alert">
             {error}

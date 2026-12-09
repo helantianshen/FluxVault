@@ -28,6 +28,6 @@ type Repository interface {
 	FindShare(context.Context, string) (Share, error)
 	FindShareByCode(context.Context, string) (Share, error)
 	CreateShare(context.Context, Share) error
-	UpdateShare(context.Context, string, *string, bool, *time.Time, *bool) (Share, error)
+	UpdateShare(context.Context, string, *string, bool, *time.Time, *bool, *bool) (Share, error)
 	DeleteShare(context.Context, string) error
 }

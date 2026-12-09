@@ -51,9 +51,11 @@ export const createShareSchema = z.strictObject({
   title: z.string().max(200).optional(),
   file_ids: z.array(z.string().uuid()).min(1).max(50),
   expires_at: z.string().datetime().nullable().optional(),
+  allow_video_play: z.boolean().optional(),
 });
 export const updateShareSchema = z.strictObject({
   title: z.string().min(1).max(200).optional(),
   expires_at: z.string().datetime().nullable().optional(),
+  allow_video_play: z.boolean().optional(),
   revoked: z.boolean().optional(),
 });

@@ -435,6 +435,7 @@ export interface components {
             owner_id: string;
             /** @enum {string} */
             status: "active" | "expired" | "revoked";
+            allow_video_play: boolean;
             expires_at: string | null;
             revoked_at: string | null;
             /** Format: date-time */
@@ -958,6 +959,7 @@ export interface operations {
                     title?: string;
                     file_ids: string[];
                     expires_at?: string | null;
+                    allow_video_play?: boolean;
                 };
             };
         };
@@ -1011,6 +1013,7 @@ export interface operations {
                 "application/json": {
                     title?: string;
                     expires_at?: string | null;
+                    allow_video_play?: boolean;
                     revoked?: boolean;
                 };
             };

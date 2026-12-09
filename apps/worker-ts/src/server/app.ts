@@ -114,6 +114,7 @@ export function createApp(s: Services) {
       return galleryShare(s.files, share.fileIDs, {
         title: share.title,
         expiresLabel,
+        allowVideoPlay: share.allowVideoPlay,
       });
     }
     const parts = param.split(/[.,]/).filter(Boolean);
