@@ -35,6 +35,18 @@ function buildTelegramCaption(
   return text.length > 1024 ? text.slice(0, 1024) : text;
 }
 
+function extractTelegramFileID(result: {
+  video?: { file_id?: string };
+  document?: { file_id?: string };
+  animation?: { file_id?: string };
+}): string | undefined {
+  return (
+    result.video?.file_id ??
+    result.document?.file_id ??
+    result.animation?.file_id
+  );
+}
+
 export class TelegramAdapter implements Adapter {
   private client: Api;
   constructor(
@@ -66,7 +78,7 @@ export class TelegramAdapter implements Adapter {
           caption,
         },
       );
-      const fileID = result.video?.file_id;
+      const fileID = extractTelegramFileID(result);
       if (!fileID) throw storageError();
       return fileID;
     }
@@ -78,8 +90,9 @@ export class TelegramAdapter implements Adapter {
         caption,
       },
     );
-    if (!result.document?.file_id) throw storageError();
-    return result.document.file_id;
+    const fileID = extractTelegramFileID(result);
+    if (!fileID) throw storageError();
+    return fileID;
   }
   async download(key: string) {
     const file = await this.client.getFile(key);

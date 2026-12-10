@@ -137,9 +137,9 @@ export function filesRepository(db: Database): FileRepository {
     async beginDelete(id) {
       return transition(
         id,
-        `UPDATE files SET state='deleting',updated_at=? WHERE id=? AND state IN ('ready','deleting') RETURNING ${columns}`,
+        `UPDATE files SET state='deleting',updated_at=? WHERE id=? AND state IN ('pending','ready','deleting') RETURNING ${columns}`,
         [new Date().toISOString(), id],
-        "待完成文件需先排查远端状态",
+        "当前文件状态不支持删除",
       );
     },
     async removeFile(id) {

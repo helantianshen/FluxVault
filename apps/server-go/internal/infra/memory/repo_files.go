@@ -111,16 +111,13 @@ func (s *fileRepository) RecordFailure(_ context.Context, id, code string) error
 	return nil
 }
 
-// BeginDelete 拒绝删除 pending 文件，并在写锁内设置可重试的 deleting 状态
+// BeginDelete 在写锁内设置可重试的 deleting 状态
 func (s *fileRepository) BeginDelete(_ context.Context, id string) (file.File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f, ok := s.files[id]
 	if !ok {
 		return f, fault.NotFound()
-	}
-	if f.State == "pending" {
-		return f, file.ErrPendingDelete
 	}
 	f.State = "deleting"
 	f.UpdatedAt = time.Now().UTC()

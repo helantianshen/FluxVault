@@ -360,15 +360,21 @@ export function FileDetails({
             迁移节点
           </Button>
         )}
-        {file.state !== "pending" && (
-          <Button
-            variant={file.state === "deleting" ? "danger" : "secondary"}
-            onClick={() => setConfirm(true)}
-          >
-            {file.state === "deleting" ? <RotateCw /> : <Trash2 />}
-            {file.state === "deleting" ? "重试删除" : "删除"}
-          </Button>
-        )}
+        <Button
+          variant={
+            file.state === "deleting" || file.state === "pending"
+              ? "danger"
+              : "secondary"
+          }
+          onClick={() => setConfirm(true)}
+        >
+          {file.state === "deleting" ? <RotateCw /> : <Trash2 />}
+          {file.state === "deleting"
+            ? "重试删除"
+            : file.state === "pending"
+              ? "清理记录"
+              : "删除"}
+        </Button>
       </div>
 
       <ConfirmDialog
@@ -376,9 +382,11 @@ export function FileDetails({
         onOpenChange={setConfirm}
         title={`删除 ${file.name}？`}
         description={
-          instance?.provider === "telegram"
-            ? "此操作移除元数据，Telegram 远端内容保留。文件记录无法恢复。"
-            : "将先删除远端内容，再清理文件记录。此操作无法撤销。"
+          file.state === "pending"
+            ? "将清理该待完成 / 失败的文件记录，此操作无法撤销。"
+            : instance?.provider === "telegram"
+              ? "此操作移除元数据，Telegram 远端内容保留。文件记录无法恢复。"
+              : "将先删除远端内容，再清理文件记录。此操作无法撤销。"
         }
         onConfirm={() => remove.mutate()}
         busy={remove.isPending}

@@ -191,10 +191,9 @@ export class Files {
     if (!canDelete(file, p)) throw notFound();
     const instance = await this.instances.get(file.instanceID);
     file = await this.fileRepo.beginDelete(id);
-    // Telegram 仅清理元数据；其他 Provider 在正文删除成功后清理记录
-    if (!metadataOnlyDelete(instance)) {
+    // Telegram 或尚未落盘的 pending 记录仅清理元数据；其他 Provider 在正文删除成功后清理记录
+    if (!metadataOnlyDelete(instance) && file.locator) {
       try {
-        if (!file.locator) throw new Error("missing locator");
         await this.objectStore.delete(instance, file.locator);
       } catch {
         await this.fileRepo

@@ -3,13 +3,17 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import {
+  CheckCircle2,
   ClipboardPaste,
   FolderUp,
   Globe,
   Link2,
   Lock,
+  RotateCw,
   Trash2,
   Upload,
+  X,
+  XCircle,
 } from "lucide-react";
 import { Dialog } from "../../components/ui/dialog";
 import { Button } from "../../components/ui/button";
@@ -27,9 +31,20 @@ interface UploadForm {
   visibility: "private" | "public";
 }
 
+type QueueItemStatus = "pending" | "uploading" | "success" | "error";
+
 interface QueuedFile {
   file: File;
   relativePath: string;
+  status?: QueueItemStatus;
+  error?: string;
+}
+
+interface BatchUploadResult {
+  uploadedFiles: VaultFile[];
+  failedCount: number;
+  lastError: string;
+  hasDirectFailure: boolean;
 }
 
 interface FolderItem {
@@ -131,7 +146,6 @@ export function UploadDialog({
   const [error, setError] = useState("");
   const [chunkPrompt, setChunkPrompt] = useState("");
   const [chunkMiB, setChunkMiB] = useState("5");
-  const [resumeIndex, setResumeIndex] = useState(0);
   const [progress, setProgress] = useState<{
     index: number;
     totalCount: number;
@@ -197,7 +211,6 @@ export function UploadDialog({
     setQueue((prev) => [...prev, ...next]);
     setError("");
     setChunkPrompt("");
-    setResumeIndex(0);
   }
 
   async function handleDrop(event: React.DragEvent) {
@@ -216,7 +229,6 @@ export function UploadDialog({
         setQueue((prev) => [...prev, ...collected]);
         setError("");
         setChunkPrompt("");
-        setResumeIndex(0);
         return;
       }
     }
@@ -225,10 +237,16 @@ export function UploadDialog({
     }
   }
 
+  function updateQueueItem(index: number, patch: Partial<QueuedFile>) {
+    setQueue((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
+    );
+  }
+
   const mutation = useMutation({
     mutationFn: async (
-      values: UploadForm & { useChunk?: boolean; startAt?: number },
-    ) => {
+      values: UploadForm & { useChunk?: boolean; onlyFailed?: boolean },
+    ): Promise<BatchUploadResult> => {
       if (!system.data) throw new Error("正在读取上传限制，请稍后再试");
       const selected = instances.data?.items.find(
         (i) => i.id === values.instance,
@@ -265,10 +283,32 @@ export function UploadDialog({
           total: created.size,
           percent: 100,
         });
-        return [created];
+        return {
+          uploadedFiles: [created],
+          failedCount: 0,
+          lastError: "",
+          hasDirectFailure: false,
+        };
       }
 
-      if (!queue.length) throw new Error("请先选择或粘贴至少一个文件");
+      const targetIndices = queue
+        .map((item, idx) => ({ item, idx }))
+        .filter(({ item }) =>
+          values.onlyFailed
+            ? item.status === "error" ||
+              item.status === "pending" ||
+              !item.status
+            : item.status !== "success",
+        )
+        .map(({ idx }) => idx);
+
+      if (!targetIndices.length) {
+        throw new Error(
+          queue.length
+            ? "当前没有待上传或失败的文件"
+            : "请先选择或粘贴至少一个文件",
+        );
+      }
       const supportsChunk =
         system.data.backend === "worker-ts" || system.data.backend === "go";
       const sysLimit = system.data.max_file_bytes;
@@ -282,7 +322,9 @@ export function UploadDialog({
 
       // 预加载当前目录层级以支持上传文件夹时自动建目录
       const folderMap = new Map<string, string>();
-      const needsFolders = queue.some((q) => q.relativePath.includes("/"));
+      const needsFolders = targetIndices.some((idx) =>
+        queue[idx]!.relativePath.includes("/"),
+      );
       if (needsFolders) {
         const existing = await client
           .json<{ items: FolderItem[] }>("/folders", "GET")
@@ -314,31 +356,33 @@ export function UploadDialog({
         return currentParent;
       }
 
-      const startIdx = values.startAt ?? 0;
       const uploadedFiles: VaultFile[] = [];
+      let failedCount = 0;
+      let lastError = "";
+      let hasDirectFailure = false;
 
-      for (let i = startIdx; i < queue.length; i++) {
-        const item = queue[i]!;
-        const { file, relativePath } = item;
-        const useChunkForThis = Boolean(values.useChunk && i === startIdx);
+      for (let step = 0; step < targetIndices.length; step++) {
+        const i = targetIndices[step]!;
+        const { file, relativePath } = queue[i]!;
+        const useChunkForThis = Boolean(values.useChunk);
 
         if (file.size > directLimit && !supportsChunk) {
-          setResumeIndex(i);
-          throw new Error(
-            `「${file.name}」超过单文件上限 ${formatBytes(directLimit)}`,
-          );
+          const msg = `超过单文件上限 ${formatBytes(directLimit)}`;
+          updateQueueItem(i, { status: "error", error: msg });
+          failedCount++;
+          lastError = `${file.name}：${msg}`;
+          continue;
         }
         if (file.size > directLimit && !useChunkForThis) {
-          setResumeIndex(i);
-          setChunkPrompt(
-            `「${file.name}」（${formatBytes(file.size)}）超过该存储实例单文件直传上限（${formatBytes(directLimit)}）。可设置单个分片大小后分片上传：`,
-          );
-          return uploadedFiles.length ? uploadedFiles : null;
+          const msg = `超过单文件直传上限（${formatBytes(directLimit)}），需改用分片上传`;
+          updateQueueItem(i, { status: "error", error: msg });
+          failedCount++;
+          lastError = `${file.name}：${msg}`;
+          hasDirectFailure = true;
+          continue;
         }
 
-        setError("");
-        setChunkPrompt("");
-        const targetFolderId = await resolveTargetFolder(relativePath);
+        updateQueueItem(i, { status: "uploading", error: undefined });
         const contentType =
           file.type ||
           (/\.heic$/i.test(file.name)
@@ -348,8 +392,8 @@ export function UploadDialog({
               : "application/octet-stream");
 
         setProgress({
-          index: i + 1,
-          totalCount: queue.length,
+          index: step + 1,
+          totalCount: targetIndices.length,
           name: file.name,
           loaded: 0,
           total: file.size,
@@ -357,6 +401,7 @@ export function UploadDialog({
         });
 
         try {
+          const targetFolderId = await resolveTargetFolder(relativePath);
           if (!useChunkForThis && file.size <= directLimit) {
             const params = new URLSearchParams({
               name: file.name,
@@ -374,8 +419,8 @@ export function UploadDialog({
                     ? Math.min(100, Math.round((loaded / total) * 100))
                     : 0;
                 setProgress({
-                  index: i + 1,
-                  totalCount: queue.length,
+                  index: step + 1,
+                  totalCount: targetIndices.length,
                   name: file.name,
                   loaded,
                   total,
@@ -384,6 +429,7 @@ export function UploadDialog({
               },
             );
             uploadedFiles.push(created);
+            updateQueueItem(i, { status: "success", error: undefined });
             continue;
           }
 
@@ -424,8 +470,8 @@ export function UploadDialog({
                       ? Math.min(99, Math.round((overall / file.size) * 100))
                       : 0;
                   setProgress({
-                    index: i + 1,
-                    totalCount: queue.length,
+                    index: step + 1,
+                    totalCount: targetIndices.length,
                     name: file.name,
                     loaded: overall,
                     total: file.size,
@@ -440,6 +486,7 @@ export function UploadDialog({
               "POST",
             );
             uploadedFiles.push(created);
+            updateQueueItem(i, { status: "success", error: undefined });
           } catch (chunkErr) {
             await client
               .json(`/uploads/${init.upload_id}`, "DELETE")
@@ -447,33 +494,57 @@ export function UploadDialog({
             throw chunkErr;
           }
         } catch (err) {
-          setResumeIndex(i);
-          throw err;
+          const msg =
+            errorMessage(err) +
+            (err instanceof ApiError && err.fileID
+              ? `（记录：${err.fileID}）`
+              : "");
+          updateQueueItem(i, { status: "error", error: msg });
+          failedCount++;
+          lastError = `${file.name}：${msg}`;
+          if (!useChunkForThis) hasDirectFailure = true;
         }
       }
 
-      return uploadedFiles;
+      return { uploadedFiles, failedCount, lastError, hasDirectFailure };
     },
-    onSuccess: (results) => {
-      if (!results || !results.length) {
-        setProgress(null);
-        return;
-      }
+    onSuccess: (result) => {
+      setProgress(null);
       void cache.invalidateQueries({ queryKey: ["files"] });
       void cache.invalidateQueries({ queryKey: ["folders"] });
-      toast.success(
-        results.length > 1 ? `已上传 ${results.length} 个文件` : "文件上传完成",
-      );
-      onUploaded(results[results.length - 1]!);
-      setQueue([]);
-      setRemoteUrl("");
-      setRemoteName("");
-      setChunkPrompt("");
-      setResumeIndex(0);
-      setProgress(null);
-      onOpenChange(false);
+      if (result.uploadedFiles.length > 0) {
+        onUploaded(result.uploadedFiles[result.uploadedFiles.length - 1]!);
+      }
+      if (result.failedCount === 0) {
+        if (!result.uploadedFiles.length) return;
+        toast.success(
+          result.uploadedFiles.length > 1
+            ? `已上传 ${result.uploadedFiles.length} 个文件`
+            : "文件上传完成",
+        );
+        setQueue([]);
+        setRemoteUrl("");
+        setRemoteName("");
+        setChunkPrompt("");
+        setError("");
+        onOpenChange(false);
+        return;
+      }
+      const summary =
+        result.uploadedFiles.length > 0
+          ? `已上传 ${result.uploadedFiles.length} 个，${result.failedCount} 个失败（可点击下方重试失败项）`
+          : result.lastError || `${result.failedCount} 个文件上传失败`;
+      setError(summary);
+      toast.error(summary);
+      const supportsChunk =
+        system.data?.backend === "worker-ts" || system.data?.backend === "go";
+      if (mode === "local" && supportsChunk && result.hasDirectFailure) {
+        setChunkPrompt(
+          "部分文件直传未成功，可设置单个分片大小后对失败项改用「分片上传」重试：",
+        );
+      }
     },
-    onError: (err, variables) => {
+    onError: (err) => {
       setProgress(null);
       setError(
         errorMessage(err) +
@@ -481,13 +552,6 @@ export function UploadDialog({
             ? `（待排查记录：${err.fileID}）`
             : ""),
       );
-      const supportsChunk =
-        system.data?.backend === "worker-ts" || system.data?.backend === "go";
-      if (mode === "local" && supportsChunk && !variables.useChunk) {
-        setChunkPrompt(
-          "整块直传未成功，是否尝试改用「分片上传」将当前文件切片存入存储实例？",
-        );
-      }
       void cache.invalidateQueries({ queryKey: ["files"] });
       void cache.invalidateQueries({ queryKey: ["folders"] });
     },
@@ -497,6 +561,7 @@ export function UploadDialog({
     (i) => i.enabled,
   );
   const totalBytes = queue.reduce((sum, item) => sum + item.file.size, 0);
+  const failedCount = queue.filter((item) => item.status === "error").length;
 
   return (
     <Dialog
@@ -508,7 +573,6 @@ export function UploadDialog({
           setChunkPrompt("");
           if (!value) {
             setQueue([]);
-            setResumeIndex(0);
           }
         }
       }}
@@ -680,8 +744,8 @@ export function UploadDialog({
                   disabled={mutation.isPending}
                   onClick={() => {
                     setQueue([]);
-                    setResumeIndex(0);
                     setChunkPrompt("");
+                    setError("");
                   }}
                 >
                   <Trash2 style={{ width: 15, height: 15 }} /> 清空列表
@@ -691,40 +755,95 @@ export function UploadDialog({
             {queue.length > 0 && (
               <div
                 style={{
-                  maxHeight: "7.5rem",
+                  maxHeight: "9rem",
                   overflowY: "auto",
                   marginTop: "0.5rem",
                   fontSize: "0.82rem",
-                  opacity: 0.9,
+                  opacity: 0.95,
                 }}
               >
-                {queue.slice(0, 30).map((item, idx) => (
+                {queue.map((item, idx) => (
                   <div
                     key={`${item.relativePath}-${idx}`}
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
+                      alignItems: "center",
                       gap: "0.5rem",
-                      padding: "0.15rem 0",
+                      padding: "0.2rem 0",
                     }}
                   >
                     <span
+                      title={item.error || item.relativePath}
                       style={{
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "0.35rem",
+                        color:
+                          item.status === "error"
+                            ? "var(--danger)"
+                            : item.status === "success"
+                              ? "var(--success, #22c55e)"
+                              : undefined,
                       }}
                     >
-                      {item.relativePath}
+                      {item.status === "success" && (
+                        <CheckCircle2
+                          style={{ width: 14, height: 14, flexShrink: 0 }}
+                        />
+                      )}
+                      {item.status === "error" && (
+                        <XCircle
+                          style={{ width: 14, height: 14, flexShrink: 0 }}
+                        />
+                      )}
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {item.relativePath}
+                        {item.error ? ` · ${item.error}` : ""}
+                      </span>
                     </span>
-                    <span style={{ flexShrink: 0 }}>
-                      {formatBytes(item.file.size)}
+                    <span
+                      style={{
+                        flexShrink: 0,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "0.35rem",
+                      }}
+                    >
+                      <span>{formatBytes(item.file.size)}</span>
+                      {!mutation.isPending && (
+                        <button
+                          type="button"
+                          aria-label={`移除 ${item.relativePath}`}
+                          onClick={() =>
+                            setQueue((prev) =>
+                              prev.filter((_, qIdx) => qIdx !== idx),
+                            )
+                          }
+                          style={{
+                            background: "transparent",
+                            border: "none",
+                            color: "inherit",
+                            cursor: "pointer",
+                            padding: 0,
+                            display: "inline-flex",
+                          }}
+                        >
+                          <X style={{ width: 13, height: 13 }} />
+                        </button>
+                      )}
                     </span>
                   </div>
                 ))}
-                {queue.length > 30 && (
-                  <div>… 其余 {queue.length - 30} 个文件</div>
-                )}
               </div>
             )}
           </>
@@ -830,11 +949,11 @@ export function UploadDialog({
                   mutation.mutate({
                     ...form.getValues(),
                     useChunk: true,
-                    startAt: resumeIndex,
+                    onlyFailed: true,
                   })
                 }
               >
-                改用分片上传
+                失败项改用分片重试
               </Button>
             </div>
           </div>
@@ -862,18 +981,43 @@ export function UploadDialog({
             disabled={mutation.isPending}
             onClick={() => onOpenChange(false)}
           >
-            取消
+            {failedCount > 0 ? "关闭" : "取消"}
           </Button>
+          {mode === "local" && failedCount > 0 && (
+            <Button
+              type="button"
+              disabled={
+                mutation.isPending || instances.isLoading || !system.data
+              }
+              onClick={() => {
+                setError("");
+                mutation.mutate({ ...form.getValues(), onlyFailed: true });
+              }}
+            >
+              {mutation.isPending ? (
+                <span className="spinner" aria-hidden="true" />
+              ) : (
+                <RotateCw />
+              )}
+              {mutation.isPending ? "重试中…" : `重试失败项 (${failedCount})`}
+            </Button>
+          )}
           <Button
             type="submit"
             disabled={mutation.isPending || instances.isLoading || !system.data}
           >
             {mutation.isPending ? (
               <span className="spinner" aria-hidden="true" />
+            ) : mode === "url" && error ? (
+              <RotateCw />
             ) : (
               <Upload />
             )}
-            {mutation.isPending ? "上传中…" : "开始上传"}
+            {mutation.isPending
+              ? "上传中…"
+              : mode === "url" && error
+                ? "重试拉取"
+                : "开始上传"}
           </Button>
         </div>
       </form>

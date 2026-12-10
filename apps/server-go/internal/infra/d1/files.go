@@ -165,9 +165,9 @@ func (r *fileRepository) RecordFailure(ctx context.Context, id, code string) err
 	return nil
 }
 
-// BeginDelete 拒绝 pending，已进入 deleting 的记录允许重试
+// BeginDelete 允许 pending/ready/deleting 进入或重试 deleting 状态
 func (r *fileRepository) BeginDelete(ctx context.Context, id string) (file.File, error) {
-	return r.transition(ctx, id, file.ErrPendingDelete, "UPDATE files SET state='deleting',updated_at=? WHERE id=? AND state IN ('ready','deleting') RETURNING "+fileColumns, now(), id)
+	return r.transition(ctx, id, file.ErrPendingDelete, "UPDATE files SET state='deleting',updated_at=? WHERE id=? AND state IN ('pending','ready','deleting') RETURNING "+fileColumns, now(), id)
 }
 
 // RemoveFile 只移除 deleting 记录，已不存在时保持幂等

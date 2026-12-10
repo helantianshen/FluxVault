@@ -65,8 +65,6 @@ export function filesRepository(state: MemoryState): FileRepository {
     async beginDelete(id: string) {
       const f = state.files.get(id);
       if (!f) throw notFound();
-      if (f.state === "pending")
-        throw new Fault("conflict", "待完成文件需先排查远端状态");
       f.state = "deleting";
       f.updatedAt = new Date().toISOString();
       return structuredClone(f);

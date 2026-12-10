@@ -244,8 +244,8 @@ func (s *Service) Delete(ctx context.Context, p identity.Principal, id string) e
 	if err != nil {
 		return err
 	}
-	// Telegram 保留远端文档；其他存储必须先成功删除正文
-	if !instance.MetadataOnlyDelete() {
+	// Telegram 或尚未落盘的 pending 记录保留远端文档；其他存储必须先成功删除正文
+	if !instance.MetadataOnlyDelete() && f.Locator.ObjectKey != "" {
 		if err = s.objectStore.Delete(ctx, instance, f.Locator); err != nil {
 			_ = s.fileRepo.RecordFailure(context.WithoutCancel(ctx), id, "storage_failure")
 			return &fault.Error{Code: "storage_failure", Message: "远端删除失败，已保留删除中记录，可重试", FileID: id}
