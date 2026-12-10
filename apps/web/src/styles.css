@@ -1348,46 +1348,66 @@ dialog[open] {
   }
   .topbar {
     height: 57px;
-    padding: 0 16px;
-    justify-content: flex-start;
+    padding: 0 12px;
+    justify-content: space-between;
+    gap: 8px;
     position: sticky;
     top: 0;
     z-index: 20;
   }
   .mobile-menu {
     display: inline-flex !important;
+    flex-shrink: 0;
   }
   .breadcrumb {
-    gap: 8px;
-    font-size: 12px;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .breadcrumb-prefix {
+    display: none !important;
+  }
+  .topbar-right {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .theme-switcher button {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 0 7px;
+    font-size: 11.5px;
   }
   .prototype-label {
-    margin-left: auto;
-    font-size: 12px;
-  }
-  .prototype-label svg {
-    width: 13px;
+    display: none;
   }
   main {
-    padding: 25px 16px;
+    padding: 20px 14px;
   }
-  .page-heading {
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 22px;
+  .page-heading,
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    margin-bottom: 18px;
   }
   h1 {
-    font-size: 24px;
+    font-size: 22px;
   }
-  .page-heading p {
-    font-size: 12px;
-    max-width: 205px;
-    line-height: 1.7;
+  .page-heading p,
+  .page-head .subtitle {
+    font-size: 12.5px;
+    max-width: none;
+    line-height: 1.6;
   }
-  .page-heading .button {
+  .page-heading .button,
+  .page-head .button {
     padding: 0 11px;
-    font-size: 12px;
-    height: 35px;
+    font-size: 12.5px;
+    height: 34px;
   }
   .demo-notice {
     font-size: 12px;
@@ -1427,40 +1447,32 @@ dialog[open] {
     border-radius: 8px;
     min-height: 500px;
   }
-  .file-list table th:nth-child(2),
-  .file-list table td:nth-child(2) {
-    display: none;
-  }
-  .file-list table th:nth-child(4),
-  .file-list table td:nth-child(4) {
-    display: none;
-  }
-  .file-list table th:nth-child(5),
-  .file-list table td:nth-child(5) {
+  .file-list .col-node,
+  .file-list .col-instance,
+  .file-list .col-state,
+  .file-list .col-date {
     display: none;
   }
   td,
   th {
-    padding: 0 11px;
+    padding: 0 8px;
   }
   td:first-child,
   th:first-child {
-    padding-left: 13px;
+    padding-left: 10px;
   }
   .filename {
-    max-width: 180px;
+    max-width: 145px;
   }
   .file-date {
     font-size: 12px;
   }
   .file-list td {
-    height: 68px;
+    height: 62px;
   }
-  .file-list td:nth-child(3) {
+  .file-list .col-size {
     text-align: right;
-  }
-  .file-list th:nth-child(3) {
-    text-align: right;
+    white-space: nowrap;
   }
   .table-footer {
     padding: 14px 12px;
@@ -2238,8 +2250,9 @@ tbody tr:nth-child(12) td {
 }
 @media (max-width: 760px) {
   .toolbar .select-trigger {
-    flex: 1;
+    flex: 1 1 130px;
     min-width: 0;
+    white-space: nowrap;
   }
 }
 .file-workspace .table-scroll {
@@ -2819,6 +2832,60 @@ tbody tr:nth-child(12) td {
   height: 1px;
   margin: 4px 6px;
   background: var(--line);
+}
+.breadcrumb-prefix {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.page-grid {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.page-head h1 {
+  margin: 0 0 4px;
+}
+.page-head .subtitle {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.data-table th,
+.data-table td {
+  padding: 12px 14px;
+  text-align: left;
+  white-space: nowrap;
+}
+.data-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.data-table td {
+  border-bottom: 1px solid var(--line);
+}
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 .topbar-right {
   display: inline-flex;

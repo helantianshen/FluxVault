@@ -102,8 +102,10 @@ export function NodesPage() {
       </div>
       <div className="inline-note">
         <ShieldCheck />
-        节点增删由服务器全局脚本或命令配置（<code>sudo fluxvault</code> → 查询 /
-        设置 → 面板设置 → 设置节点），面板内仅管理各节点的存储实例。
+        <span>
+          节点增删由服务器全局脚本或命令配置（<code>sudo fluxvault</code> → 查询
+          / 设置 → 面板设置 → 设置节点），面板内仅管理各节点的存储实例。
+        </span>
       </div>
       <section className="settings">
         <div className="node-list">

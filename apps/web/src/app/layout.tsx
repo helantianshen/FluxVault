@@ -227,8 +227,10 @@ export function Layout() {
             {menu ? <X /> : <Menu />}
           </button>
           <div className="breadcrumb">
-            工作空间
-            <ChevronRight />
+            <span className="breadcrumb-prefix">
+              工作空间
+              <ChevronRight />
+            </span>
             <span>{title}</span>
           </div>
           <div className="topbar-right">

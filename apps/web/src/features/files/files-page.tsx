@@ -996,11 +996,15 @@ export function FilesPage() {
                         />
                       </th>
                       <th>名称</th>
-                      <th>节点</th>
-                      {view === "details" && <th>存储实例</th>}
-                      {view === "details" && <th>状态</th>}
-                      <th>创建日期</th>
-                      <th>大小</th>
+                      <th className="col-node">节点</th>
+                      {view === "details" && (
+                        <th className="col-instance">存储实例</th>
+                      )}
+                      {view === "details" && (
+                        <th className="col-state">状态</th>
+                      )}
+                      <th className="col-date">创建日期</th>
+                      <th className="col-size">大小</th>
                       <th className="visibility-column">可见性</th>
                     </tr>
                   </thead>
@@ -1061,10 +1065,12 @@ export function FilesPage() {
                             </span>
                           </button>
                         </td>
-                        <td>{item.node.name}</td>
-                        {view === "details" && <td>文件夹</td>}
+                        <td className="col-node">{item.node.name}</td>
                         {view === "details" && (
-                          <td>
+                          <td className="col-instance">文件夹</td>
+                        )}
+                        {view === "details" && (
+                          <td className="col-state">
                             <div className="folder-row-actions">
                               <button
                                 type="button"
@@ -1085,10 +1091,10 @@ export function FilesPage() {
                             </div>
                           </td>
                         )}
-                        <td className="mono">
+                        <td className="mono col-date">
                           {formatTime(item.folder.created_at)}
                         </td>
-                        <td className="mono">—</td>
+                        <td className="mono col-size">—</td>
                         <td className="visibility-cell">—</td>
                       </tr>
                     ))}
@@ -1151,21 +1157,21 @@ export function FilesPage() {
                               </span>
                             </button>
                           </td>
-                          <td>{item.node.name}</td>
+                          <td className="col-node">{item.node.name}</td>
                           {view === "details" && (
-                            <td>
+                            <td className="col-instance">
                               <ProviderLabel instance={item.instance} />
                             </td>
                           )}
                           {view === "details" && (
-                            <td>
+                            <td className="col-state">
                               <FileBadge file={item.file} />
                             </td>
                           )}
-                          <td className="mono">
+                          <td className="mono col-date">
                             {formatTime(item.file.created_at)}
                           </td>
-                          <td className="mono">
+                          <td className="mono col-size">
                             {formatBytes(item.file.size)}
                           </td>
                           <td className="visibility-cell">
