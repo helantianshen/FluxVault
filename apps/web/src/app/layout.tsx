@@ -4,7 +4,6 @@ import { lazy, Suspense, useState, useEffect } from "react";
 import { NavLink, useLocation, Routes, Route, Navigate } from "react-router";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
-  Layers2,
   Files,
   Database,
   KeyRound,
@@ -24,6 +23,7 @@ import {
 import { useTheme, type ThemeMode } from "../lib/theme";
 import { useAuth } from "../features/auth/auth";
 import { useConsoleUser } from "../features/auth/use-console-user";
+import { BrandLogo } from "../components/ui/brand-logo";
 const FilesPage = lazy(() =>
   import("../features/files/files-page").then((module) => ({
     default: module.FilesPage,
@@ -141,7 +141,7 @@ export function Layout() {
         >
           <NavLink to="/files" className="brand">
             <span className="brand-mark">
-              <Layers2 />
+              <BrandLogo />
             </span>
             FluxVault
           </NavLink>

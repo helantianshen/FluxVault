@@ -19,6 +19,8 @@
   --surface: #ffffff;
   --panel: #ffffff;
   --surface-subtle: #f1f5f9;
+  --input-bg: #ffffff;
+  --input-border: #dbe2ed;
   --text: #233249;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -32,6 +34,8 @@
   --surface: #161b22;
   --panel: #161b22;
   --surface-subtle: #1f2733;
+  --input-bg: #1f2733;
+  --input-border: #283345;
   --text: #e6edf3;
 }
 * {
@@ -1141,9 +1145,10 @@ dialog[open] {
 .form-dialog input:not([type="file"]):not([type="radio"]) {
   width: 100%;
   height: 38px;
-  border: 1px solid #dbe2ed;
+  border: 1px solid var(--input-border);
   border-radius: 6px;
-  background: white;
+  background: var(--input-bg);
+  color: var(--text);
   padding: 8px 10px;
   font-size: 12px;
 }
@@ -1610,9 +1615,10 @@ button {
 .dialog-content select {
   width: 100%;
   height: 38px;
-  border: 1px solid #dbe2ed;
+  border: 1px solid var(--input-border);
   border-radius: 6px;
-  background: #fff;
+  background: var(--input-bg);
+  color: var(--text);
   padding: 8px 10px;
   font-size: 12px;
 }
@@ -1763,7 +1769,14 @@ button {
   justify-content: center;
   flex-direction: column;
   background: #edf2f8;
+  color: var(--text);
   padding: 32px 20px;
+  position: relative;
+}
+.login-theme-bar {
+  position: absolute;
+  top: 16px;
+  right: 20px;
 }
 .login-brand {
   margin-bottom: 34px;
@@ -1795,16 +1808,23 @@ button {
 }
 .login-panel h1 {
   font-size: 24px;
+  color: var(--text);
 }
 .login-panel > p {
   font-size: 13px;
   margin-top: 9px;
+  color: var(--muted);
+}
+.login-panel .field-label {
+  color: var(--text);
 }
 .login-panel input {
   width: 100%;
   height: 40px;
-  border: 1px solid #dbe2ed;
+  border: 1px solid var(--input-border);
   border-radius: 6px;
+  background: var(--input-bg);
+  color: var(--text);
   padding: 8px 10px;
   font-size: 13px;
 }
@@ -2925,7 +2945,8 @@ tbody tr:nth-child(12) td {
 }
 :root[data-theme="dark"] body,
 :root[data-theme="dark"] .app-shell,
-:root[data-theme="dark"] .main-shell {
+:root[data-theme="dark"] .main-shell,
+:root[data-theme="dark"] .login-shell {
   background: var(--bg);
   color: var(--text);
 }
@@ -2933,14 +2954,51 @@ tbody tr:nth-child(12) td {
 :root[data-theme="dark"] .topbar,
 :root[data-theme="dark"] .surface,
 :root[data-theme="dark"] .table-wrap,
+:root[data-theme="dark"] .surface-table,
+:root[data-theme="dark"] .file-workspace,
+:root[data-theme="dark"] .file-list,
+:root[data-theme="dark"] .detail-panel,
 :root[data-theme="dark"] .details,
 :root[data-theme="dark"] .file-tile,
+:root[data-theme="dark"] .login-panel,
 :root[data-theme="dark"] .login-card,
+:root[data-theme="dark"] .dialog-content,
+:root[data-theme="dark"] .drawer-content,
+:root[data-theme="dark"] .select-content,
+:root[data-theme="dark"] .loading-skeleton,
 :root[data-theme="dark"] dialog {
   background: var(--surface);
   color: var(--text);
   border-color: var(--line);
 }
+:root[data-theme="dark"] .file-workspace th,
+:root[data-theme="dark"] th {
+  background: var(--surface-subtle);
+  color: var(--muted);
+  border-color: var(--line);
+}
+:root[data-theme="dark"] td,
+:root[data-theme="dark"] tr,
+:root[data-theme="dark"] .table-footer,
+:root[data-theme="dark"] .detail-panel,
+:root[data-theme="dark"] .detail-hero,
+:root[data-theme="dark"] .detail-meta-grid > div {
+  border-color: var(--line);
+}
+:root[data-theme="dark"] .detail-top,
+:root[data-theme="dark"] .detail-help,
+:root[data-theme="dark"] .detail-meta-grid dt,
+:root[data-theme="dark"] .table-footer {
+  color: var(--muted);
+}
+:root[data-theme="dark"] .detail-hero h2,
+:root[data-theme="dark"] .detail-meta-grid dd {
+  color: var(--text);
+}
+:root[data-theme="dark"] .search-box,
+:root[data-theme="dark"] .search-field,
+:root[data-theme="dark"] .select-trigger,
+:root[data-theme="dark"] .toolbar > .icon-button,
 :root[data-theme="dark"] .text-input,
 :root[data-theme="dark"] .select,
 :root[data-theme="dark"] select,
@@ -2949,6 +3007,110 @@ tbody tr:nth-child(12) td {
   background: var(--surface-subtle);
   color: var(--text);
   border-color: var(--line);
+}
+:root[data-theme="dark"] .notice,
+:root[data-theme="dark"] .demo-notice,
+:root[data-theme="dark"] .notice-tag,
+:root[data-theme="dark"] .file-tab > span,
+:root[data-theme="dark"] .search-field kbd,
+:root[data-theme="dark"] .file-icon,
+:root[data-theme="dark"] .empty-state > svg,
+:root[data-theme="dark"] .image-preview,
+:root[data-theme="dark"] .detail-preview,
+:root[data-theme="dark"] .preview-box {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-color: var(--line);
+}
+:root[data-theme="dark"] .loading-skeleton div {
+  background: linear-gradient(90deg, #1a222e 25%, #253042 45%, #1a222e 65%);
+  background-size: 250% 100%;
+  border-color: var(--line);
+}
+:root[data-theme="dark"] .select-item {
+  color: var(--text);
+}
+:root[data-theme="dark"] .select-trigger:hover {
+  background: #273244;
+  border-color: #3a4a63;
+}
+:root[data-theme="dark"] .select-trigger .select-chevron {
+  color: var(--muted);
+}
+:root[data-theme="dark"] .select-item[data-highlighted] {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+:root[data-theme="dark"] .ghost:hover,
+:root[data-theme="dark"] .ghost:focus-visible {
+  background: #2b3648;
+  color: var(--text);
+}
+:root[data-theme="dark"] tbody tr:hover {
+  background: var(--surface-subtle);
+}
+:root[data-theme="dark"] tbody tr.selected,
+:root[data-theme="dark"] tbody tr.is-selected {
+  background: rgba(88, 166, 255, 0.14);
+}
+:root[data-theme="dark"] .login-brand {
+  color: var(--text);
+}
+:root[data-theme="dark"] .login-brand > svg {
+  color: var(--accent);
+}
+:root[data-theme="dark"] .sidebar nav a.active,
+:root[data-theme="dark"] .sidebar nav a[aria-current="page"],
+:root[data-theme="dark"] .nav-item.active {
+  background: rgba(88, 166, 255, 0.16);
+  color: var(--accent);
+}
+:root[data-theme="dark"] .nav-item {
+  color: var(--muted);
+}
+:root[data-theme="dark"] .nav-item:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+:root[data-theme="dark"] .nav-count {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+:root[data-theme="dark"] .nav-divider {
+  background: var(--line);
+}
+.users-table .users-wrap-cell {
+  white-space: normal;
+  min-width: 110px;
+}
+:root[data-theme="dark"] .badge.neutral,
+:root[data-theme="dark"] .scope-tags code {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-color: var(--line);
+}
+:root[data-theme="dark"] .badge.ready {
+  background: rgba(46, 160, 67, 0.16);
+  color: #3fb950;
+}
+:root[data-theme="dark"] .badge.pending {
+  background: rgba(210, 153, 34, 0.16);
+  color: #e3b341;
+}
+:root[data-theme="dark"] .badge.danger {
+  background: rgba(248, 81, 73, 0.16);
+  color: #f85149;
+}
+:root[data-theme="dark"] .detail-warning {
+  background: rgba(210, 153, 34, 0.14);
+  color: #e3b341;
+  border: 1px solid rgba(210, 153, 34, 0.3);
+}
+:root[data-theme="dark"] .login-panel {
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+:root[data-theme="dark"] .login-shell > footer {
+  color: var(--muted);
 }
 :root[data-theme="dark"] .secondary {
   background: var(--surface-subtle);

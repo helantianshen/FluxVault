@@ -30,6 +30,13 @@ const SCOPE_LABELS: Record<UserScope, string> = {
   share: "分享管理",
 };
 
+const SCOPE_SHORT_LABELS: Record<UserScope, string> = {
+  read: "查看",
+  upload: "上传",
+  delete: "删除",
+  share: "分享",
+};
+
 export function UsersPage() {
   const { client: activeClient, activeNode, connectedNodes } = useAuth();
   const [selectedNodeId, setSelectedNodeId] = useState(
@@ -128,8 +135,8 @@ export function UsersPage() {
           }}
         />
       ) : (
-        <div className="file-list table-scroll">
-          <table>
+        <div className="table-wrap table-scroll">
+          <table className="users-table">
             <thead>
               <tr>
                 <th>用户名</th>
@@ -155,25 +162,30 @@ export function UsersPage() {
                       )}
                     </td>
                     <td>{user.role === "admin" ? "管理员" : "普通用户"}</td>
-                    <td>{formatInstances(user)}</td>
-                    <td>
+                    <td className="users-wrap-cell">{formatInstances(user)}</td>
+                    <td className="users-wrap-cell">
                       {user.role === "admin" ? (
                         <span className="badge neutral">
                           <ShieldCheck style={{ width: 13, height: 13 }} />{" "}
                           全部权限
                         </span>
                       ) : (
-                        <div className="scope-tags">
+                        <div
+                          className="scope-tags"
+                          style={{ flexWrap: "wrap" }}
+                        >
                           {formatScopes(user).length ? (
                             formatScopes(user).map((sc) => (
-                              <code key={sc}>{SCOPE_LABELS[sc]}</code>
+                              <code key={sc} title={SCOPE_LABELS[sc]}>
+                                {SCOPE_SHORT_LABELS[sc]}
+                              </code>
                             ))
                           ) : (
                             <span className="file-date">默认无操作权限</span>
                           )}
                           {overrideCount > 0 && (
                             <span className="badge neutral">
-                              +{overrideCount} 个实例单独权限
+                              +{overrideCount} 实例覆盖
                             </span>
                           )}
                         </div>

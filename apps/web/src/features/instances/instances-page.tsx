@@ -130,7 +130,7 @@ export function InstancesPage() {
                     </td>
                     <td>
                       <Button
-                        variant="ghost"
+                        variant="secondary"
                         onClick={() => void navigate("/nodes")}
                       >
                         前往节点管理

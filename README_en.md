@@ -1,5 +1,9 @@
 # FluxVault
 
+<p align="left">
+  <img src="apps/web/public/favicon.svg" alt="FluxVault Logo" width="64" height="64" />
+</p>
+
 [简体中文](README.md) · English
 
 FluxVault hosts files on Telegram, S3-compatible storage (including Cloudflare R2), GitHub Releases, Discord, HuggingFace Datasets, and WebDAV. The React console connects to a native Go server or a TypeScript Worker (supporting single-domain unified Static Assets hosting, automatic D1 schema initialization, and automatic chunked uploads). The Go server supports SQLite and Cloudflare D1. The Worker uses D1 for persistent metadata. Source development defaults to mock mode.

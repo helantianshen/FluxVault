@@ -2,10 +2,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Layers2, ArrowRight, ShieldCheck, Link2 } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { motion } from "motion/react";
 import { useAuth } from "./auth";
 import { Button } from "../../components/ui/button";
+import { BrandLogo } from "../../components/ui/brand-logo";
+import { ThemeSwitcher } from "../../components/ui/theme-switcher";
 import type { LoginResult } from "../../api/types";
 import {
   apiOrigin,
@@ -211,13 +213,16 @@ export function LoginPage() {
 
   return (
     <div className="login-shell">
+      <div className="login-theme-bar">
+        <ThemeSwitcher />
+      </div>
       <motion.div
         className="login-brand brand"
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
       >
-        <Layers2 />
+        <BrandLogo />
         FluxVault
       </motion.div>
       <motion.main
@@ -226,9 +231,6 @@ export function LoginPage() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.26, delay: 0.07, ease: [0.16, 1, 0.3, 1] }}
       >
-        <div className="login-symbol">
-          {activeStep === "connect" ? <Link2 /> : <ShieldCheck />}
-        </div>
         <h1>{title}</h1>
         <p>{subtitle}</p>
         {activeStep === "connect" && (

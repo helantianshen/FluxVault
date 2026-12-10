@@ -1,5 +1,9 @@
 # FluxVault
 
+<p align="left">
+  <img src="apps/web/public/favicon.svg" alt="FluxVault Logo" width="64" height="64" />
+</p>
+
 简体中文 · [English](README_en.md)
 
 FluxVault 支持将文件存放在 Telegram、S3 兼容存储（含 Cloudflare R2）、GitHub Releases、Discord、HuggingFace Datasets 和 WebDAV 中。React 管理台可连接 Go Native 或 TypeScript/Hono Worker（支持单域名一体化 Static Assets 部署、D1 自动建表及自动分片上传）。Go API 支持本地 SQLite 和 Cloudflare D1，Worker 的持久化模式使用 Cloudflare D1。源码开发默认使用 mock。
