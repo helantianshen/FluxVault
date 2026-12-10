@@ -39,11 +39,15 @@ function extractTelegramFileID(result: {
   video?: { file_id?: string };
   document?: { file_id?: string };
   animation?: { file_id?: string };
+  sticker?: { file_id?: string };
+  photo?: Array<{ file_id?: string }>;
 }): string | undefined {
   return (
     result.video?.file_id ??
     result.document?.file_id ??
-    result.animation?.file_id
+    result.animation?.file_id ??
+    result.sticker?.file_id ??
+    result.photo?.[result.photo.length - 1]?.file_id
   );
 }
 

@@ -156,6 +156,12 @@ func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, 
 			Animation struct {
 				FileID string `json:"file_id"`
 			} `json:"animation"`
+			Sticker struct {
+				FileID string `json:"file_id"`
+			} `json:"sticker"`
+			Photo []struct {
+				FileID string `json:"file_id"`
+			} `json:"photo"`
 		} `json:"result"`
 	}
 	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 256<<10)).Decode(&result) != nil || !result.OK {
@@ -167,6 +173,12 @@ func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, 
 	}
 	if fileID == "" {
 		fileID = result.Result.Animation.FileID
+	}
+	if fileID == "" {
+		fileID = result.Result.Sticker.FileID
+	}
+	if fileID == "" && len(result.Result.Photo) > 0 {
+		fileID = result.Result.Photo[len(result.Result.Photo)-1].FileID
 	}
 	if fileID == "" {
 		return "", storageError()
