@@ -27,6 +27,10 @@ export const userSchema = z.strictObject({
   role: z.enum(["admin", "member"]),
   scopes: z.array(userScopeEnum).optional(),
   allowed_instances: z.array(z.string().min(1)).nullable().optional(),
+  instance_scopes: z
+    .record(z.string().min(1), z.array(userScopeEnum))
+    .nullable()
+    .optional(),
   disabled: z.boolean().optional(),
 });
 
@@ -39,6 +43,10 @@ export const updateUserSchema = z
     role: z.enum(["admin", "member"]).optional(),
     scopes: z.array(userScopeEnum).optional(),
     allowed_instances: z.array(z.string().min(1)).nullable().optional(),
+    instance_scopes: z
+      .record(z.string().min(1), z.array(userScopeEnum))
+      .nullable()
+      .optional(),
     disabled: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0);

@@ -8,7 +8,12 @@ import {
 } from "./policy";
 import type { FileFilter, Folder, Share, VaultFile } from "./model";
 import type { Principal } from "../identity/model";
-import { canAccessInstance, hasScope, owner } from "../identity/policy";
+import {
+  canAccessInstance,
+  hasInstanceScope,
+  hasScope,
+  owner,
+} from "../identity/policy";
 import { acceptUpload, metadataOnlyDelete } from "../storage/policy";
 import type { Upload } from "./model";
 import type { FileRepository } from "./repo";
@@ -23,11 +28,9 @@ export class Files {
   ) {}
   /** 先保存 pending，再上传正文并确认 ready；失败保留可排查记录 */
   async upload(p: Principal, input: Upload) {
-    if (!hasScope(p, "upload"))
-      throw new Fault("forbidden", "需要 upload 权限");
+    if (!hasInstanceScope(p, input.instanceID, "upload"))
+      throw new Fault("forbidden", "无权向该存储实例上传文件");
     validateName(input.name);
-    if (!canAccessInstance(p, input.instanceID))
-      throw new Fault("forbidden", "无权使用该存储实例");
     const instance = await this.instances.getForUpload(
       input.instanceID,
       input.visibility,
@@ -122,11 +125,9 @@ export class Files {
       size: number;
     },
   ) {
-    if (!hasScope(p, "upload"))
-      throw new Fault("forbidden", "需要 upload 权限");
+    if (!hasInstanceScope(p, input.instanceID, "upload"))
+      throw new Fault("forbidden", "无权向该存储实例上传文件");
     validateName(input.name);
-    if (!canAccessInstance(p, input.instanceID))
-      throw new Fault("forbidden", "无权使用该存储实例");
     const instance = await this.instances.getForUpload(
       input.instanceID,
       input.visibility,
@@ -177,7 +178,17 @@ export class Files {
     });
     if (!p.admin && p.allowedInstances) {
       const allowed = new Set(p.allowedInstances);
-      const items = page.items.filter((f) => allowed.has(f.instanceID));
+      const items = page.items.filter(
+        (f) =>
+          allowed.has(f.instanceID) &&
+          hasInstanceScope(p, f.instanceID, "read"),
+      );
+      return { ...page, items, total: items.length };
+    }
+    if (!p.admin && p.instanceScopes) {
+      const items = page.items.filter((f) =>
+        hasInstanceScope(p, f.instanceID, "read"),
+      );
       return { ...page, items, total: items.length };
     }
     return page;
@@ -186,7 +197,9 @@ export class Files {
   async get(p: Principal, id: string) {
     const file = await this.fileRepo.findFile(id);
     if (
-      (!p.admin && (!hasScope(p, "read") || file.ownerID !== owner(p))) ||
+      (!p.admin &&
+        (!hasInstanceScope(p, file.instanceID, "read") ||
+          file.ownerID !== owner(p))) ||
       !canAccessInstance(p, file.instanceID)
     )
       throw notFound();
@@ -195,7 +208,11 @@ export class Files {
   /** 验证下载权限和状态，正文按需读取以允许协议层复用缓存 */
   async download(p: Principal, id: string, mode: string) {
     const file = await this.fileRepo.findFile(id);
-    if (!canAccessInstance(p, file.instanceID)) throw notFound();
+    if (
+      !canAccessInstance(p, file.instanceID) ||
+      (!p.admin && p.userID && !hasInstanceScope(p, file.instanceID, "read"))
+    )
+      throw notFound();
     downloadable(file, p);
     if (mode === "direct")
       throw new Fault(
@@ -215,7 +232,7 @@ export class Files {
   /** 先持久化 deleting，再按 Provider 语义删除正文和元数据 */
   async delete(p: Principal, id: string) {
     let file = await this.fileRepo.findFile(id);
-    if (!canDelete(file, p) || !canAccessInstance(p, file.instanceID))
+    if (!canDelete(file, p) || !hasInstanceScope(p, file.instanceID, "delete"))
       throw notFound();
     const instance = await this.instances.get(file.instanceID);
     file = await this.fileRepo.beginDelete(id);
@@ -316,8 +333,8 @@ export class Files {
       !canAccessInstance(p, file.instanceID)
     )
       throw notFound();
-    if (!hasScope(p, "delete"))
-      throw new Fault("forbidden", "需要 delete 权限");
+    if (!hasInstanceScope(p, file.instanceID, "delete"))
+      throw new Fault("forbidden", "无权修改该存储实例中的文件");
     const nextPatch = { ...patch };
     if (nextPatch.name !== undefined) {
       const trimmed = nextPatch.name.trim();
@@ -355,6 +372,8 @@ export class Files {
       if (seen.has(id)) continue;
       const file = await this.fileRepo.findFile(id);
       if (!canRead(file, p) && !canDelete(file, p)) throw notFound();
+      if (!hasInstanceScope(p, file.instanceID, "share"))
+        throw new Fault("forbidden", "无权分享该存储实例中的文件");
       if (file.state !== "ready" || file.visibility !== "public") {
         throw new Fault("invalid_request", "仅已就绪的公开文件可创建分享链接");
       }

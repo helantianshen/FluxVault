@@ -11,6 +11,7 @@ type Principal struct {
 	KeyID            string
 	Scopes           []string
 	AllowedInstances *[]string
+	InstanceScopes   map[string][]string
 }
 
 // APIKey 保存密钥摘要和生命周期元数据，Hash 不进入 HTTP 响应

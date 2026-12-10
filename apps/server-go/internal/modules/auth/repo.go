@@ -22,13 +22,14 @@ type Repository interface {
 var AllUserScopes = []string{"read", "upload", "delete", "share"}
 
 type User struct {
-	ID               string    `json:"id"`
-	Username         string    `json:"username"`
-	Role             string    `json:"role"`
-	Scopes           []string  `json:"scopes,omitempty"`
-	AllowedInstances *[]string `json:"allowed_instances"`
-	Disabled         bool      `json:"disabled"`
-	PasswordHash     string    `json:"-"`
+	ID               string              `json:"id"`
+	Username         string              `json:"username"`
+	Role             string              `json:"role"`
+	Scopes           []string            `json:"scopes,omitempty"`
+	AllowedInstances *[]string           `json:"allowed_instances"`
+	InstanceScopes   map[string][]string `json:"instance_scopes"`
+	Disabled         bool                `json:"disabled"`
+	PasswordHash     string              `json:"-"`
 }
 
 type UserPatch struct {
@@ -37,6 +38,8 @@ type UserPatch struct {
 	Scopes              *[]string
 	SetAllowedInstances bool
 	AllowedInstances    *[]string
+	SetInstanceScopes   bool
+	InstanceScopes      map[string][]string
 	Disabled            *bool
 }
 

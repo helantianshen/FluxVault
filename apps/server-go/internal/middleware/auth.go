@@ -42,6 +42,7 @@ func (a *Auth) Console(c *gin.Context) {
 		UserID:           user.ID,
 		Scopes:           scopes,
 		AllowedInstances: user.AllowedInstances,
+		InstanceScopes:   user.InstanceScopes,
 	})
 	c.Next()
 }

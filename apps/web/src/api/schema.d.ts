@@ -481,6 +481,9 @@ export interface components {
             role: "admin" | "member";
             scopes?: ("read" | "upload" | "delete" | "share")[];
             allowed_instances?: string[] | null;
+            instance_scopes?: {
+                [key: string]: ("read" | "upload" | "delete" | "share")[];
+            } | null;
             disabled?: boolean;
         };
         Error: {
@@ -742,6 +745,9 @@ export interface operations {
                     role: "admin" | "member";
                     scopes?: ("read" | "upload" | "delete" | "share")[];
                     allowed_instances?: string[] | null;
+                    instance_scopes?: {
+                        [key: string]: ("read" | "upload" | "delete" | "share")[];
+                    } | null;
                     disabled?: boolean;
                 };
             };
@@ -823,6 +829,9 @@ export interface operations {
                     role?: "admin" | "member";
                     scopes?: ("read" | "upload" | "delete" | "share")[];
                     allowed_instances?: string[] | null;
+                    instance_scopes?: {
+                        [key: string]: ("read" | "upload" | "delete" | "share")[];
+                    } | null;
                     disabled?: boolean;
                 };
             };

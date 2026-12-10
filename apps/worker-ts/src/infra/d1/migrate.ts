@@ -34,6 +34,7 @@ const BASE_STATEMENTS = [
     deleted_at TEXT,
     scopes_json TEXT NOT NULL DEFAULT '["read","upload","delete","share"]',
     allowed_instances_json TEXT,
+    instance_scopes_json TEXT,
     disabled INTEGER NOT NULL DEFAULT 0
   ) STRICT`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_console_users_active_name ON console_users(username) WHERE deleted_at IS NULL`,
@@ -193,6 +194,11 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
       .prepare(
         "ALTER TABLE console_users ADD COLUMN allowed_instances_json TEXT",
       )
+      .run();
+  }
+  if (!userCols.has("instance_scopes_json")) {
+    await db
+      .prepare("ALTER TABLE console_users ADD COLUMN instance_scopes_json TEXT")
       .run();
   }
   if (!userCols.has("disabled")) {

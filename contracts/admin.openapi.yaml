@@ -82,6 +82,15 @@ paths:
                     - "null"
                   items:
                     type: string
+                instance_scopes:
+                  type:
+                    - object
+                    - "null"
+                  additionalProperties:
+                    type: array
+                    items:
+                      type: string
+                      enum: [read, upload, delete, share]
                 disabled:
                   type: boolean
       responses:
@@ -159,6 +168,15 @@ paths:
                     - "null"
                   items:
                     type: string
+                instance_scopes:
+                  type:
+                    - object
+                    - "null"
+                  additionalProperties:
+                    type: array
+                    items:
+                      type: string
+                      enum: [read, upload, delete, share]
                 disabled:
                   type: boolean
       responses:
@@ -1016,6 +1034,15 @@ components:
             - "null"
           items:
             type: string
+        instance_scopes:
+          type:
+            - object
+            - "null"
+          additionalProperties:
+            type: array
+            items:
+              type: string
+              enum: [read, upload, delete, share]
         disabled:
           type: boolean
   securitySchemes:

@@ -9,12 +9,36 @@ import (
 
 // Has 检查管理员身份、控制台用户或已认证密钥是否具有指定 scope
 func (p Principal) Has(scope string) bool {
-	return p.Admin || slices.Contains(p.Scopes, scope)
+	if p.Admin || slices.Contains(p.Scopes, scope) {
+		return true
+	}
+	for instID, sc := range p.InstanceScopes {
+		if p.CanAccessInstance(instID) && slices.Contains(sc, scope) {
+			return true
+		}
+	}
+	return false
 }
 
 // CanAccessInstance 检查请求身份是否有权访问指定存储实例
 func (p Principal) CanAccessInstance(instanceID string) bool {
 	return p.Admin || p.AllowedInstances == nil || slices.Contains(*p.AllowedInstances, instanceID)
+}
+
+// HasInstanceScope 检查请求身份在指定存储实例上是否具有对应操作权限
+func (p Principal) HasInstanceScope(instanceID, scope string) bool {
+	if p.Admin {
+		return true
+	}
+	if !p.CanAccessInstance(instanceID) {
+		return false
+	}
+	if p.InstanceScopes != nil {
+		if sc, ok := p.InstanceScopes[instanceID]; ok {
+			return slices.Contains(sc, scope)
+		}
+	}
+	return slices.Contains(p.Scopes, scope)
 }
 
 // Owner 为管理员返回系统归属，为 API Key 返回其自身标识

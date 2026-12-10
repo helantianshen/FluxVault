@@ -12,6 +12,7 @@ export interface UserPatch {
   role?: ConsoleUser["role"];
   scopes?: UserScope[];
   allowed_instances?: string[] | null;
+  instance_scopes?: Record<string, UserScope[]> | null;
   disabled?: boolean;
 }
 
@@ -38,6 +39,7 @@ export interface AdminAuthenticator {
     options?: {
       scopes?: UserScope[];
       allowed_instances?: string[] | null;
+      instance_scopes?: Record<string, UserScope[]> | null;
       disabled?: boolean;
     },
   ): Promise<ConsoleUser>;
@@ -71,6 +73,7 @@ export interface ConsoleUser {
   role: "admin" | "member";
   scopes?: UserScope[];
   allowed_instances?: string[] | null;
+  instance_scopes?: Record<string, UserScope[]> | null;
   disabled?: boolean;
 }
 

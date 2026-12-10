@@ -111,17 +111,18 @@ func (h *Handler) ListUsers(c *gin.Context) {
 
 func (h *Handler) CreateUser(c *gin.Context) {
 	var input struct {
-		Username         string    `json:"username"`
-		Password         string    `json:"password"`
-		Role             string    `json:"role"`
-		Scopes           []string  `json:"scopes"`
-		AllowedInstances *[]string `json:"allowed_instances"`
-		Disabled         bool      `json:"disabled"`
+		Username         string              `json:"username"`
+		Password         string              `json:"password"`
+		Role             string              `json:"role"`
+		Scopes           []string            `json:"scopes"`
+		AllowedInstances *[]string           `json:"allowed_instances"`
+		InstanceScopes   map[string][]string `json:"instance_scopes"`
+		Disabled         bool                `json:"disabled"`
 	}
 	if !httpx.Decode(c, &input) {
 		return
 	}
-	user, err := h.service.CreateUser(c.Request.Context(), input.Username, input.Password, input.Role, input.Scopes, input.AllowedInstances, input.Disabled)
+	user, err := h.service.CreateUser(c.Request.Context(), input.Username, input.Password, input.Role, input.Scopes, input.AllowedInstances, input.InstanceScopes, input.Disabled)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -139,12 +140,14 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 		return
 	}
 	var (
-		password   *string
-		role       *string
-		scopes     *[]string
-		setAllowed bool
-		allowed    *[]string
-		disabled   *bool
+		password          *string
+		role              *string
+		scopes            *[]string
+		setAllowed        bool
+		allowed           *[]string
+		setInstanceScopes bool
+		instanceScopes    map[string][]string
+		disabled          *bool
 	)
 	for k, v := range raw {
 		switch k {
@@ -179,6 +182,16 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 				}
 				allowed = &list
 			}
+		case "instance_scopes":
+			setInstanceScopes = true
+			if string(v) != "null" {
+				var m map[string][]string
+				if json.Unmarshal(v, &m) != nil {
+					httpx.Error(c, errUserInput)
+					return
+				}
+				instanceScopes = m
+			}
 		case "disabled":
 			var b bool
 			if json.Unmarshal(v, &b) != nil {
@@ -192,7 +205,7 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 		}
 	}
 	caller := c.MustGet("console_user").(User)
-	user, err := h.service.UpdateUser(c.Request.Context(), caller.ID, c.Param("id"), password, role, scopes, setAllowed, allowed, disabled)
+	user, err := h.service.UpdateUser(c.Request.Context(), caller.ID, c.Param("id"), password, role, scopes, setAllowed, allowed, setInstanceScopes, instanceScopes, disabled)
 	if err != nil {
 		httpx.Error(c, err)
 		return

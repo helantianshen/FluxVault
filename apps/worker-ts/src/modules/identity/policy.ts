@@ -1,9 +1,31 @@
 import { Fault } from "../../fault";
 import type { APIKey, KeyStatus, Principal, Scope, UserScope } from "./model";
-export const hasScope = (p: Principal, scope: UserScope) =>
-  p.admin || p.scopes.includes(scope);
+export const hasScope = (p: Principal, scope: UserScope) => {
+  if (p.admin || p.scopes.includes(scope)) return true;
+  if (p.instanceScopes) {
+    return Object.entries(p.instanceScopes).some(
+      ([instID, sc]) => canAccessInstance(p, instID) && sc.includes(scope),
+    );
+  }
+  return false;
+};
 export const canAccessInstance = (p: Principal, instanceID: string) =>
   p.admin || !p.allowedInstances || p.allowedInstances.includes(instanceID);
+export const hasInstanceScope = (
+  p: Principal,
+  instanceID: string,
+  scope: UserScope,
+) => {
+  if (p.admin) return true;
+  if (!canAccessInstance(p, instanceID)) return false;
+  if (
+    p.instanceScopes &&
+    Object.prototype.hasOwnProperty.call(p.instanceScopes, instanceID)
+  ) {
+    return p.instanceScopes[instanceID]!.includes(scope);
+  }
+  return p.scopes.includes(scope);
+};
 export const owner = (p: Principal) =>
   p.admin ? "system" : p.userID ? `user:${p.userID}` : (p.keyID ?? "");
 export const active = (key: APIKey, now = Date.now()) =>

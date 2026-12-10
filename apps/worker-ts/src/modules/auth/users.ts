@@ -9,6 +9,7 @@ export function memoryUsers(): Users {
     role: u.role,
     scopes: u.scopes ?? [...ALL_USER_SCOPES],
     allowed_instances: u.allowed_instances ?? null,
+    instance_scopes: u.instance_scopes ?? null,
     disabled: Boolean(u.disabled),
   });
   return {
@@ -32,6 +33,7 @@ export function memoryUsers(): Users {
         ...user,
         scopes: user.scopes ?? [...ALL_USER_SCOPES],
         allowed_instances: user.allowed_instances ?? null,
+        instance_scopes: user.instance_scopes ?? null,
         disabled: Boolean(user.disabled),
       });
     },
@@ -47,6 +49,9 @@ export function memoryUsers(): Users {
         ...(patch.scopes !== undefined ? { scopes: patch.scopes } : {}),
         ...(patch.allowed_instances !== undefined
           ? { allowed_instances: patch.allowed_instances }
+          : {}),
+        ...(patch.instance_scopes !== undefined
+          ? { instance_scopes: patch.instance_scopes }
           : {}),
         ...(patch.disabled !== undefined ? { disabled: patch.disabled } : {}),
       };

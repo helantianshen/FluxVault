@@ -71,6 +71,7 @@ export function userRoutes(
       await auth.createUser(input.username, input.password, input.role, {
         scopes: input.scopes,
         allowed_instances: input.allowed_instances,
+        instance_scopes: input.instance_scopes,
         disabled: input.disabled,
       }),
       201,

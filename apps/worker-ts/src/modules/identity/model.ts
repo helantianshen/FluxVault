@@ -7,6 +7,7 @@ export interface Principal {
   userID?: string;
   scopes: UserScope[];
   allowedInstances?: string[] | null;
+  instanceScopes?: Record<string, UserScope[]> | null;
 }
 export interface APIKey {
   id: string;

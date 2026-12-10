@@ -62,6 +62,7 @@ type userRow struct {
 	Role                 string  `json:"role"`
 	ScopesJSON           string  `json:"scopes_json"`
 	AllowedInstancesJSON *string `json:"allowed_instances_json"`
+	InstanceScopesJSON   *string `json:"instance_scopes_json"`
 	Disabled             int     `json:"disabled"`
 	PasswordHash         string  `json:"password_hash"`
 }
@@ -81,19 +82,27 @@ func decodeUserRow(r userRow) auth.User {
 			allowed = &parsed
 		}
 	}
+	var instanceScopes map[string][]string
+	if r.InstanceScopesJSON != nil && *r.InstanceScopesJSON != "" {
+		var parsed map[string][]string
+		if json.Unmarshal([]byte(*r.InstanceScopesJSON), &parsed) == nil {
+			instanceScopes = parsed
+		}
+	}
 	return auth.User{
 		ID:               r.ID,
 		Username:         r.Username,
 		Role:             r.Role,
 		Scopes:           scopes,
 		AllowedInstances: allowed,
+		InstanceScopes:   instanceScopes,
 		Disabled:         r.Disabled != 0,
 		PasswordHash:     r.PasswordHash,
 	}
 }
 
 func (r *adminRepository) ListUsers(ctx context.Context) ([]auth.User, error) {
-	rows, err := query[userRow](ctx, r.executor, "SELECT id,username,role,scopes_json,allowed_instances_json,disabled FROM console_users WHERE deleted_at IS NULL ORDER BY username,id")
+	rows, err := query[userRow](ctx, r.executor, "SELECT id,username,role,scopes_json,allowed_instances_json,instance_scopes_json,disabled FROM console_users WHERE deleted_at IS NULL ORDER BY username,id")
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +126,7 @@ func (r *adminRepository) FindUser(ctx context.Context, value string, byName boo
 	if byName {
 		column = "username"
 	}
-	rows, err := query[userRow](ctx, r.executor, "SELECT id,username,role,password_hash,scopes_json,allowed_instances_json,disabled FROM console_users WHERE "+column+"=? AND deleted_at IS NULL", value)
+	rows, err := query[userRow](ctx, r.executor, "SELECT id,username,role,password_hash,scopes_json,allowed_instances_json,instance_scopes_json,disabled FROM console_users WHERE "+column+"=? AND deleted_at IS NULL", value)
 	if err != nil {
 		return auth.User{}, err
 	}
@@ -134,11 +143,16 @@ func (r *adminRepository) CreateUser(ctx context.Context, user auth.User) error 
 		b, _ := json.Marshal(*user.AllowedInstances)
 		allowedRaw = string(b)
 	}
+	var instScopesRaw any = nil
+	if user.InstanceScopes != nil {
+		b, _ := json.Marshal(user.InstanceScopes)
+		instScopesRaw = string(b)
+	}
 	disabledVal := 0
 	if user.Disabled {
 		disabledVal = 1
 	}
-	rows, err := query[auth.User](ctx, r.executor, "INSERT INTO console_users(id,username,role,password_hash,scopes_json,allowed_instances_json,disabled) SELECT ?,?,?,?,?,?,? WHERE (SELECT count(*) FROM console_users WHERE deleted_at IS NULL) < 100 ON CONFLICT DO NOTHING RETURNING id", user.ID, user.Username, user.Role, user.PasswordHash, string(scopesRaw), allowedRaw, disabledVal)
+	rows, err := query[auth.User](ctx, r.executor, "INSERT INTO console_users(id,username,role,password_hash,scopes_json,allowed_instances_json,instance_scopes_json,disabled) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM console_users WHERE deleted_at IS NULL) < 100 ON CONFLICT DO NOTHING RETURNING id", user.ID, user.Username, user.Role, user.PasswordHash, string(scopesRaw), allowedRaw, instScopesRaw, disabledVal)
 	if err != nil {
 		return err
 	}
@@ -173,6 +187,15 @@ func (r *adminRepository) UpdateUser(ctx context.Context, id string, patch auth.
 			args = append(args, string(b))
 		}
 	}
+	if patch.SetInstanceScopes {
+		sets = append(sets, "instance_scopes_json=?")
+		if patch.InstanceScopes == nil {
+			args = append(args, nil)
+		} else {
+			b, _ := json.Marshal(patch.InstanceScopes)
+			args = append(args, string(b))
+		}
+	}
 	if patch.Disabled != nil {
 		sets = append(sets, "disabled=?")
 		if *patch.Disabled {
@@ -185,7 +208,7 @@ func (r *adminRepository) UpdateUser(ctx context.Context, id string, patch auth.
 		return auth.User{}, fault.New("invalid_request", "缺少更新字段")
 	}
 	args = append(args, id)
-	rows, err := query[userRow](ctx, r.executor, "UPDATE console_users SET "+strings.Join(sets, ",")+" WHERE id=? AND deleted_at IS NULL RETURNING id,username,role,scopes_json,allowed_instances_json,disabled", args...)
+	rows, err := query[userRow](ctx, r.executor, "UPDATE console_users SET "+strings.Join(sets, ",")+" WHERE id=? AND deleted_at IS NULL RETURNING id,username,role,scopes_json,allowed_instances_json,instance_scopes_json,disabled", args...)
 	if err != nil {
 		return auth.User{}, err
 	}

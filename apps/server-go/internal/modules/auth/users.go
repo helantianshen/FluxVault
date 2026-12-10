@@ -55,7 +55,28 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	return append([]User{{ID: "root", Username: rootName, Role: "admin", Scopes: append([]string(nil), AllUserScopes...)}}, users...), nil
 }
 
-func (s *Service) CreateUser(ctx context.Context, username, password, role string, scopes []string, allowedInstances *[]string, disabled bool) (User, error) {
+func normalizeInstanceScopes(raw map[string][]string) (map[string][]string, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	out := make(map[string][]string, len(raw))
+	for instID, sc := range raw {
+		if strings.TrimSpace(instID) == "" {
+			return nil, false
+		}
+		norm, ok := normalizeUserScopes(sc)
+		if !ok {
+			return nil, false
+		}
+		if norm == nil {
+			norm = []string{}
+		}
+		out[instID] = norm
+	}
+	return out, true
+}
+
+func (s *Service) CreateUser(ctx context.Context, username, password, role string, scopes []string, allowedInstances *[]string, instanceScopes map[string][]string, disabled bool) (User, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || len(username) > 120 || strings.ContainsFunc(username, unicode.IsControl) ||
 		len(password) < 8 || len(password) > 72 || (role != "admin" && role != "member") {
@@ -67,6 +88,10 @@ func (s *Service) CreateUser(ctx context.Context, username, password, role strin
 	}
 	if scopes == nil {
 		normScopes = append([]string(nil), AllUserScopes...)
+	}
+	normInstScopes, ok := normalizeInstanceScopes(instanceScopes)
+	if !ok {
+		return User{}, errUserInput
 	}
 	s.mu.Lock()
 	rootName := s.username
@@ -84,15 +109,16 @@ func (s *Service) CreateUser(ctx context.Context, username, password, role strin
 		Role:             role,
 		Scopes:           normScopes,
 		AllowedInstances: allowedInstances,
+		InstanceScopes:   normInstScopes,
 		Disabled:         disabled,
 		PasswordHash:     string(hash),
 	}
 	return user, s.users.CreateUser(ctx, user)
 }
 
-func (s *Service) UpdateUser(ctx context.Context, caller, id string, password *string, role *string, scopes *[]string, setAllowed bool, allowed *[]string, disabled *bool) (User, error) {
+func (s *Service) UpdateUser(ctx context.Context, caller, id string, password *string, role *string, scopes *[]string, setAllowed bool, allowed *[]string, setInstanceScopes bool, instanceScopes map[string][]string, disabled *bool) (User, error) {
 	if id == "root" {
-		if role != nil || scopes != nil || setAllowed || disabled != nil {
+		if role != nil || scopes != nil || setAllowed || setInstanceScopes || disabled != nil {
 			return User{}, fault.New("conflict", "初始管理员账号仅支持修改密码")
 		}
 		if password == nil || len(*password) < 8 || len(*password) > 72 {
@@ -147,6 +173,14 @@ func (s *Service) UpdateUser(ctx context.Context, caller, id string, password *s
 	if setAllowed {
 		patch.SetAllowedInstances = true
 		patch.AllowedInstances = allowed
+	}
+	if setInstanceScopes {
+		normInstScopes, ok := normalizeInstanceScopes(instanceScopes)
+		if !ok {
+			return User{}, errUserInput
+		}
+		patch.SetInstanceScopes = true
+		patch.InstanceScopes = normInstScopes
 	}
 	if disabled != nil {
 		patch.Disabled = disabled
@@ -269,6 +303,9 @@ func (m *memoryUsers) UpdateUser(_ context.Context, id string, patch UserPatch) 
 	}
 	if patch.SetAllowedInstances {
 		user.AllowedInstances = patch.AllowedInstances
+	}
+	if patch.SetInstanceScopes {
+		user.InstanceScopes = patch.InstanceScopes
 	}
 	if patch.Disabled != nil {
 		user.Disabled = *patch.Disabled

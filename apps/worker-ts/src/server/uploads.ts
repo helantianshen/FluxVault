@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { HTTPEnv } from "../httpx/types";
 import { json } from "../httpx/validation";
 import { Fault, notFound } from "../fault";
-import { canAccessInstance, hasScope } from "../modules/identity/policy";
+import { hasInstanceScope, hasScope } from "../modules/identity/policy";
 import { validateName } from "../modules/file/policy";
 import { fileDTO } from "../modules/file/dto";
 import type { Files } from "../modules/file/service";
@@ -206,11 +206,9 @@ export function uploadRoutes(
       throw new Fault("storage_failure", "当前运行模式不支持分片上传");
     }
     const p = c.get("principal");
-    if (!hasScope(p, "upload"))
-      throw new Fault("forbidden", "需要 upload 权限");
     const body = await json(c, initUploadSchema);
-    if (!canAccessInstance(p, body.instance_id))
-      throw new Fault("forbidden", "无权使用该存储实例");
+    if (!hasInstanceScope(p, body.instance_id, "upload"))
+      throw new Fault("forbidden", "无权向该存储实例上传文件");
     validateName(body.file_name);
     await instances.getForUpload(body.instance_id, body.visibility);
     const folderId =

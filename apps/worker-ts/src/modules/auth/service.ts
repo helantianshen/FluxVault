@@ -209,6 +209,7 @@ export class AdminAuth implements AdminAuthenticator {
       role: user.role,
       scopes: user.scopes ?? [...ALL_USER_SCOPES],
       allowed_instances: user.allowed_instances ?? null,
+      instance_scopes: user.instance_scopes ?? null,
       disabled: Boolean(user.disabled),
     };
   }
@@ -220,6 +221,7 @@ export class AdminAuth implements AdminAuthenticator {
       role: "admin",
       scopes: [...ALL_USER_SCOPES],
       allowed_instances: null,
+      instance_scopes: null,
       disabled: false,
     };
   }
@@ -235,6 +237,7 @@ export class AdminAuth implements AdminAuthenticator {
     options?: {
       scopes?: UserScope[];
       allowed_instances?: string[] | null;
+      instance_scopes?: Record<string, UserScope[]> | null;
       disabled?: boolean;
     },
   ) {
@@ -246,6 +249,7 @@ export class AdminAuth implements AdminAuthenticator {
       role,
       scopes: options?.scopes?.length ? options.scopes : [...ALL_USER_SCOPES],
       allowed_instances: options?.allowed_instances ?? null,
+      instance_scopes: options?.instance_scopes ?? null,
       disabled: Boolean(options?.disabled),
     };
     await this.users.createUser({
@@ -261,6 +265,7 @@ export class AdminAuth implements AdminAuthenticator {
         patch.role !== undefined ||
         patch.scopes !== undefined ||
         patch.allowed_instances !== undefined ||
+        patch.instance_scopes !== undefined ||
         patch.disabled !== undefined
       ) {
         throw new Fault("conflict", "初始管理员账号仅支持修改密码");
@@ -286,6 +291,7 @@ export class AdminAuth implements AdminAuthenticator {
       role: patch.role,
       scopes: patch.scopes,
       allowed_instances: patch.allowed_instances,
+      instance_scopes: patch.instance_scopes,
       disabled: patch.disabled,
     });
   }

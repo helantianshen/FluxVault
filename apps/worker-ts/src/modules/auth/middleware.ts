@@ -18,6 +18,7 @@ export function authMiddleware(auth: AdminAuthenticator, keys: Keys) {
       userID: user.id,
       scopes: user.scopes ?? [...ALL_USER_SCOPES],
       allowedInstances: user.allowed_instances ?? null,
+      instanceScopes: user.instance_scopes ?? null,
     });
     await next();
   };

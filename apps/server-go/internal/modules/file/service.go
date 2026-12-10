@@ -78,8 +78,8 @@ func (s *Service) Upload(ctx context.Context, p identity.Principal, cmd UploadIn
 	if cmd.Visibility != "private" && cmd.Visibility != "public" {
 		return File{}, ErrVisibility
 	}
-	if !p.CanAccessInstance(cmd.InstanceID) {
-		return File{}, fault.New("forbidden", "无权使用该存储实例")
+	if !p.HasInstanceScope(cmd.InstanceID, "upload") {
+		return File{}, fault.New("forbidden", "无权向该存储实例上传文件")
 	}
 	instance, err := s.instances.ForUpload(ctx, cmd.InstanceID, cmd.Visibility)
 	if err != nil {
@@ -151,8 +151,8 @@ func (s *Service) RegisterReadyFile(ctx context.Context, p identity.Principal, i
 	if err := ValidateName(name); err != nil {
 		return File{}, err
 	}
-	if !p.CanAccessInstance(instanceID) {
-		return File{}, fault.New("forbidden", "无权使用该存储实例")
+	if !p.HasInstanceScope(instanceID, "upload") {
+		return File{}, fault.New("forbidden", "无权向该存储实例上传文件")
 	}
 	instance, err := s.instances.ForUpload(ctx, instanceID, visibility)
 	if err != nil {
@@ -202,10 +202,10 @@ func (s *Service) List(ctx context.Context, p identity.Principal, filter Filter)
 	if err != nil {
 		return page, err
 	}
-	if !p.Admin && p.AllowedInstances != nil {
+	if !p.Admin && (p.AllowedInstances != nil || p.InstanceScopes != nil) {
 		filtered := make([]File, 0, len(page.Items))
 		for _, item := range page.Items {
-			if p.CanAccessInstance(item.InstanceID) {
+			if p.HasInstanceScope(item.InstanceID, "read") {
 				filtered = append(filtered, item)
 			}
 		}
@@ -221,7 +221,7 @@ func (s *Service) Get(ctx context.Context, p identity.Principal, id string) (Fil
 	if err != nil {
 		return f, err
 	}
-	if (!p.Admin && (!p.Has("read") || f.OwnerID != p.Owner())) || !p.CanAccessInstance(f.InstanceID) {
+	if !p.Admin && (!p.HasInstanceScope(f.InstanceID, "read") || f.OwnerID != p.Owner()) {
 		return File{}, fault.NotFound()
 	}
 	return f, nil
@@ -233,7 +233,7 @@ func (s *Service) Download(ctx context.Context, p identity.Principal, id, mode s
 	if err != nil {
 		return f, nil, err
 	}
-	if !p.CanAccessInstance(f.InstanceID) {
+	if !p.CanAccessInstance(f.InstanceID) || (!p.Admin && p.UserID != "" && !p.HasInstanceScope(f.InstanceID, "read")) {
 		return f, nil, fault.NotFound()
 	}
 	if err = f.Downloadable(p); err != nil {
@@ -260,7 +260,7 @@ func (s *Service) Delete(ctx context.Context, p identity.Principal, id string) e
 	if err != nil {
 		return err
 	}
-	if !f.CanDelete(p) || !p.CanAccessInstance(f.InstanceID) {
+	if !f.CanDelete(p) || !p.HasInstanceScope(f.InstanceID, "delete") {
 		return fault.NotFound()
 	}
 	instance, err := s.instances.Get(ctx, f.InstanceID)
@@ -385,8 +385,8 @@ func (s *Service) UpdateFile(ctx context.Context, p identity.Principal, id strin
 	if (!f.CanRead(p) && !f.CanDelete(p)) || !p.CanAccessInstance(f.InstanceID) {
 		return File{}, fault.NotFound()
 	}
-	if !p.Has("delete") {
-		return File{}, fault.New("forbidden", "需要 delete 权限")
+	if !p.HasInstanceScope(f.InstanceID, "delete") {
+		return File{}, fault.New("forbidden", "无权修改该存储实例中的文件")
 	}
 	if name != nil {
 		trimmed := strings.TrimSpace(*name)
@@ -456,6 +456,9 @@ func (s *Service) CreateShare(ctx context.Context, p identity.Principal, title s
 		}
 		if !f.CanRead(p) && !f.CanDelete(p) {
 			return Share{}, fault.NotFound()
+		}
+		if !p.HasInstanceScope(f.InstanceID, "share") {
+			return Share{}, fault.New("forbidden", "无权分享该存储实例中的文件")
 		}
 		if f.State != "ready" || f.Visibility != "public" {
 			return Share{}, fault.New("invalid_request", "仅已就绪的公开文件可创建分享链接")
