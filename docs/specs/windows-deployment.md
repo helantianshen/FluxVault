@@ -9,7 +9,7 @@
 | 配置项 | 填写内容 |
 | --- | --- |
 | `sqlite.path` | 数据库绝对路径，如 `C:/FluxVault/data/fluxvault.db` |
-| `admin_username`、`admin_password` | 初始管理员账号和密码。密码为 12 至 72 字节 |
+| `admin_username`、`admin_password` | 初始管理员账号和密码。密码为 8 至 72 字节 |
 | `jwt_secret` | 至少 32 字节的随机密钥，重启时继续使用 |
 | `allowed_origin` | 浏览器实际打开面板的来源，如 `https://panel.example.com` |
 | `max_upload_mib` | 单文件上限，默认 8 MiB。同步设置网关请求限制和传输超时 |

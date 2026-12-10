@@ -691,8 +691,8 @@ def ask_admin_password(label, optional=False):
         password = masked_password(label)
         if optional and not password:
             return ""
-        if not 12 <= len(password.encode("utf-8")) <= 72:
-            print("管理员密码需要 12 到 72 字节。", file=sys.stderr)
+        if not 8 <= len(password.encode("utf-8")) <= 72:
+            print("管理员密码需要 8 到 72 字节。", file=sys.stderr)
         elif password == masked_password("再次输入管理员密码"):
             return password
         else:

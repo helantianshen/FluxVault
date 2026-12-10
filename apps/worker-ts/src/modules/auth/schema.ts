@@ -21,7 +21,7 @@ export const userSchema = z.strictObject({
     ),
   password: z
     .string()
-    .refine((value) => bytes(value) >= 12 && bytes(value) <= 72),
+    .refine((value) => bytes(value) >= 8 && bytes(value) <= 72),
   role: z.enum(["admin", "member"]),
 });
 
@@ -40,6 +40,6 @@ export const pairSyncSchema = z.strictObject({
     ),
   password: z
     .string()
-    .refine((value) => bytes(value) >= 12 && bytes(value) <= 72),
+    .refine((value) => bytes(value) >= 8 && bytes(value) <= 72),
   reset: z.boolean().optional(),
 });

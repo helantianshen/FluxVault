@@ -16,7 +16,7 @@ import (
 var (
 	errUserExists    = fault.New("conflict", "该用户名已存在")
 	errUserLimit     = fault.New("conflict", "账号数量已达上限")
-	errUserInput     = fault.New("invalid_request", "请输入有效用户名、角色和 12 至 72 字节的密码")
+	errUserInput     = fault.New("invalid_request", "请输入有效用户名、角色和 8 至 72 字节的密码")
 	errProtectedUser = fault.New("conflict", "不能删除受保护账号或当前登录的账号")
 )
 
@@ -38,7 +38,7 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 func (s *Service) CreateUser(ctx context.Context, username, password, role string) (User, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || len(username) > 120 || strings.ContainsFunc(username, unicode.IsControl) ||
-		len(password) < 12 || len(password) > 72 || (role != "admin" && role != "member") {
+		len(password) < 8 || len(password) > 72 || (role != "admin" && role != "member") {
 		return User{}, errUserInput
 	}
 	s.mu.Lock()

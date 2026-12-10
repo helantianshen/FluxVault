@@ -125,8 +125,8 @@ export function LoginPage() {
       setShake((count) => count + 1);
       return;
     }
-    if (setupPassword.length < 12 || setupPassword.length > 72) {
-      setError("密码长度需在 12 至 72 字符之间");
+    if (setupPassword.length < 8 || setupPassword.length > 72) {
+      setError("密码长度需在 8 至 72 字符之间");
       setShake((count) => count + 1);
       return;
     }
@@ -307,7 +307,7 @@ export function LoginPage() {
               disabled={busy}
             />
             <label className="field-label" htmlFor="setup-password">
-              管理员密码（12 至 72 位）
+              管理员密码（8 至 72 位）
             </label>
             <input
               id="setup-password"

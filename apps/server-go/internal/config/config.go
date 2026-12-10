@@ -70,7 +70,7 @@ func (c Config) Validate() error {
 			return ErrLoopbackAddress
 		}
 	}
-	passwordInvalid := (c.Mode == "mock" || c.AdminPassword != "") && (len(c.AdminPassword) < 12 || len(c.AdminPassword) > 72)
+	passwordInvalid := (c.Mode == "mock" || c.AdminPassword != "") && (len(c.AdminPassword) < 8 || len(c.AdminPassword) > 72)
 	secretInvalid := len(c.JWTSecret) < 32
 	ttlInvalid := c.JWTTTL <= 0 || c.JWTTTL > 24*time.Hour
 	addressesConflict := c.Mode == "mock" && c.PublicAddress == c.AdminAddress

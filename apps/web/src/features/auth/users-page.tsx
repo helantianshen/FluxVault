@@ -162,7 +162,7 @@ function AddUserForm({ close }: { close: () => void }) {
         required
         disabled={busy}
       />
-      <p className="detail-help">使用 12 至 72 字节的密码。</p>
+      <p className="detail-help">使用 8 至 72 字节的密码。</p>
       <label className="field-label" htmlFor="new-user-role">
         角色
       </label>

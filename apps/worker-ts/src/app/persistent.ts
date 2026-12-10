@@ -124,7 +124,7 @@ export async function createPersistent(env: Bindings) {
     if (!(error instanceof Fault) || error.code !== "not_found") throw error;
     const password = env.ADMIN_PASSWORD ?? "";
     const length = new TextEncoder().encode(password).length;
-    if (length >= 12 && length <= 72) {
+    if (length >= 8 && length <= 72) {
       const admin = await repo.initializeAdministrator(
         env.ADMIN_USERNAME,
         await hash(password, 12),

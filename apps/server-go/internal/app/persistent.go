@@ -75,7 +75,7 @@ func ManageAdministrator(c config.Config, password io.Reader, listKeys bool) err
 		return nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(password, 73))
-	if err != nil || len(raw) < 12 || len(raw) > 72 {
+	if err != nil || len(raw) < 8 || len(raw) > 72 {
 		return errors.New("管理员密码需要 12 到 72 字节")
 	}
 	hash, err := bcrypt.GenerateFromPassword(raw, 12)

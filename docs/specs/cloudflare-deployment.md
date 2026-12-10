@@ -103,7 +103,7 @@ npx wrangler deploy --config wrangler.production.local.jsonc
 | 变量（Text） | `RUNTIME_MODE` | 必填 | 固定填 `d1`（生产持久化模式） |
 | 变量（Text） | `ADMIN_USERNAME` | 必填 | 管理员用户名（1～120 字符，默认 `admin`，可自定义） |
 | 密钥（Secret） | `JWT_SECRET` | 必填 | 自己随机生成一串 **至少 32 字节** 的字符（用于登录签名与存储凭据加密） |
-| 密钥（Secret） | `ADMIN_PASSWORD` | 初始化必填（二选一） | 自定管理员登录密码（**12～72 字节**；首次请求写入 D1 管理员表） |
+| 密钥（Secret） | `ADMIN_PASSWORD` | 初始化必填（二选一） | 自定管理员登录密码（**8～72 字节**；首次请求写入 D1 管理员表） |
 | 变量（Text） | `ADMIN_HOST` | 仅双域隔离时必填 | 管理 API 域名（不含 `https://`；单域模式留空不填） |
 | 变量（Text） | `PUBLIC_HOST` | 仅双域隔离时必填 | 公开 API 域名（不含 `https://`，须与 `ADMIN_HOST` 不同；单域模式留空不填） |
 | 变量（Text） | `ALLOWED_ORIGIN` | 仅跨域/双域时必填 | 面板完整来源（必须带 `https://` 且末尾不加 `/`；单域一体化模式留空不填） |
@@ -185,7 +185,7 @@ npx wrangler deploy --config wrangler.production.local.jsonc
    - 因此首次使用时需要登录面板，进入 **「API 节点 → 管理存储实例 → 添加实例」**，选择 Telegram 并把 **Secret 引用** 填为 `TG_ARCHIVE`（只需绑定一次）。
 
 2. **访问 `/healthz` 返回 `503`（`configuration_error: 请检查数据库迁移、管理员凭据与 JWT 密钥`）？**
-   - 常见原因是创建了新 D1 数据库并部署了 Worker，但**忘记执行远程建表迁移**，或未设置 `JWT_SECRET` / `ADMIN_PASSWORD`（`JWT_SECRET` 需至少 32 字节随机串，自己随机生成即可；`ADMIN_PASSWORD` 为 12～72 字节自定密码）。
+   - 常见原因是创建了新 D1 数据库并部署了 Worker，但**忘记执行远程建表迁移**，或未设置 `JWT_SECRET` / `ADMIN_PASSWORD`（`JWT_SECRET` 需至少 32 字节随机串，自己随机生成即可；`ADMIN_PASSWORD` 为 8～72 字节自定密码）。
    - 执行 `npx wrangler d1 migrations apply DB --config wrangler.production.local.jsonc --remote` 即可完成建表。
 
 3. **面板提示 `无法连接管理 API` 或报错 `CORS` / `403`，但 Worker 已经部署成功？**

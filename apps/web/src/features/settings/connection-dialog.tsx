@@ -164,8 +164,8 @@ function ConnectionForm({
         if (!key) throw new Error("请输入目标节点的 API Key");
         const username = (panelCredentials?.username ?? syncUsername).trim();
         const password = panelCredentials?.password ?? syncPassword;
-        if (!username || password.length < 12 || password.length > 72) {
-          throw new Error("请填写当前面板用户名和 12 至 72 位密码以便同步");
+        if (!username || password.length < 8 || password.length > 72) {
+          throw new Error("请填写当前面板用户名和 8 至 72 位密码以便同步");
         }
         const status = await pairNodeStatus(normalized.admin, key, signal);
         if (controller.signal.aborted) return;

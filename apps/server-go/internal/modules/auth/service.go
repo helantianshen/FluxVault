@@ -147,7 +147,7 @@ func (s *Service) PairStatus(_ context.Context, apiKey string) (bool, string, er
 func (s *Service) PairSync(ctx context.Context, apiKey, username, password string, reset bool) (string, time.Time, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || len(username) > 120 || strings.ContainsFunc(username, unicode.IsControl) ||
-		len(password) < 12 || len(password) > 72 {
+		len(password) < 8 || len(password) > 72 {
 		return "", time.Time{}, ErrLoginInput
 	}
 	s.mu.Lock()

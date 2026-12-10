@@ -27,7 +27,7 @@ export interface Bindings {
 export async function createMock(env: Bindings) {
   if (
     env.RUNTIME_MODE !== "mock" ||
-    new TextEncoder().encode(env.MOCK_ADMIN_PASSWORD ?? "").length < 12 ||
+    new TextEncoder().encode(env.MOCK_ADMIN_PASSWORD ?? "").length < 8 ||
     new TextEncoder().encode(env.MOCK_ADMIN_PASSWORD ?? "").length > 72 ||
     new TextEncoder().encode(env.JWT_SECRET ?? "").length < 32
   )
