@@ -17,6 +17,16 @@ import (
 const maxPreviewPixels = 12 << 20
 
 // resizePreview 先限制解码尺寸，再等比缩小；有透明通道时保留透明度。
+func hasAlphaTransparency(img *image.NRGBA) bool {
+	pix := img.Pix
+	for i := 3; i < len(pix); i += 4 {
+		if pix[i] < 255 {
+			return true
+		}
+	}
+	return false
+}
+
 func resizePreview(data []byte, contentType string, edge int) ([]byte, string, error) {
 	unavailable := fault.New("preview_unavailable", "无法生成缩略预览，请下载原图查看")
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
@@ -44,9 +54,13 @@ func resizePreview(data []byte, contentType string, edge int) ([]byte, string, e
 	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, bounds, draw.Src, nil)
 	var out bytes.Buffer
 	outputType := "image/png"
-	if contentType == "image/jpeg" {
+	if contentType == "image/jpeg" || !hasAlphaTransparency(dst) {
 		outputType = "image/jpeg"
-		err = jpeg.Encode(&out, dst, &jpeg.Options{Quality: 78})
+		quality := 80
+		if edge <= 200 {
+			quality = 75
+		}
+		err = jpeg.Encode(&out, dst, &jpeg.Options{Quality: quality})
 	} else {
 		encoder := png.Encoder{CompressionLevel: png.BestSpeed}
 		err = encoder.Encode(&out, dst)

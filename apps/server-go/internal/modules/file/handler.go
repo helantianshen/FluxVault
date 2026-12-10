@@ -271,6 +271,21 @@ func (h *Handler) Preview(c *gin.Context) {
 		httpx.Error(c, err)
 		return
 	}
+	variant := c.Param("variant")
+	if variant == "" {
+		variant = "original"
+	}
+	etag := `"` + f.ID + `-` + f.UpdatedAt.UTC().Format(time.RFC3339Nano) + `-` + variant + `"`
+	cacheControl := "private, max-age=3600, must-revalidate"
+	if f.Visibility == "public" && strings.HasPrefix(c.FullPath(), "/api/v1/") {
+		cacheControl = "public, max-age=3600, must-revalidate"
+	}
+	if match := strings.TrimSpace(c.GetHeader("If-None-Match")); match != "" && (match == etag || match == "W/"+etag) {
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", cacheControl)
+		c.Status(http.StatusNotModified)
+		return
+	}
 	key := h.cacheKey(c, f)
 	cache := h.cache
 	if edge != 0 {
@@ -306,6 +321,8 @@ func (h *Handler) Preview(c *gin.Context) {
 		}
 		cache.put(key, entry.bytes, entry.contentType)
 	}
+	c.Header("ETag", etag)
+	c.Header("Cache-Control", cacheControl)
 	c.Header("Content-Disposition", "inline")
 	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("Cross-Origin-Resource-Policy", "cross-origin")

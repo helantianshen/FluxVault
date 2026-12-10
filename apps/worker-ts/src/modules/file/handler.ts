@@ -83,6 +83,21 @@ export function fileRoutes(
       typeof caches !== "undefined"
         ? caches.default
         : undefined;
+    const etag = `"${file.id}-${file.updatedAt}-${variant ?? "original"}"`;
+    const cacheControl =
+      publicCache && file.visibility === "public"
+        ? "public, max-age=3600, must-revalidate"
+        : "private, max-age=3600, must-revalidate";
+    const ifNoneMatch = c.req.header("If-None-Match")?.trim();
+    if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === `W/${etag}`)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": cacheControl,
+        },
+      });
+    }
     const key = new URL(c.req.url);
     key.search = "";
     key.searchParams.set("version", `image-v1:${file.updatedAt}`);
@@ -123,7 +138,8 @@ export function fileRoutes(
           "Content-Security-Policy": "default-src 'none'; sandbox",
           "X-Content-Type-Options": "nosniff",
           "Cross-Origin-Resource-Policy": "cross-origin",
-          "Cache-Control": "no-store",
+          ETag: etag,
+          "Cache-Control": cacheControl,
         },
       });
       if (cache) {

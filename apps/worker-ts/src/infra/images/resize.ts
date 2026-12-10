@@ -4,6 +4,14 @@ import { Fault } from "../../fault";
 
 const maxPixels = 12 * 1024 * 1024;
 
+function hasAlphaTransparency(image: PhotonImage): boolean {
+  const pixels = image.get_raw_pixels();
+  for (let i = 3; i < pixels.length; i += 4) {
+    if (pixels[i]! < 255) return true;
+  }
+  return false;
+}
+
 /** 读取尺寸后才允许 WASM 解码，处理完成立即释放 WASM 中的像素。 */
 export function resizePreview(bytes: Uint8Array, type: string, edge: number) {
   let source: PhotonImage | undefined;
@@ -34,8 +42,9 @@ export function resizePreview(bytes: Uint8Array, type: string, edge: number) {
         SamplingFilter.Triangle,
       );
     const image = scaled ?? source;
-    return type === "image/jpeg"
-      ? { bytes: image.get_bytes_jpeg(78), type: "image/jpeg" }
+    const quality = edge <= 200 ? 75 : 80;
+    return type === "image/jpeg" || !hasAlphaTransparency(image)
+      ? { bytes: image.get_bytes_jpeg(quality), type: "image/jpeg" }
       : { bytes: image.get_bytes(), type: "image/png" };
   } catch (error) {
     if (error instanceof Fault) throw error;
