@@ -4,6 +4,8 @@ package d1
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	"fluxvault/server-go/internal/fault"
 	"fluxvault/server-go/internal/modules/auth"
@@ -54,8 +56,52 @@ func (r *adminRepository) ResetAdministrator(ctx context.Context, a auth.Adminis
 	return r.InitializeAdministrator(ctx, a)
 }
 
+type userRow struct {
+	ID                   string  `json:"id"`
+	Username             string  `json:"username"`
+	Role                 string  `json:"role"`
+	ScopesJSON           string  `json:"scopes_json"`
+	AllowedInstancesJSON *string `json:"allowed_instances_json"`
+	Disabled             int     `json:"disabled"`
+	PasswordHash         string  `json:"password_hash"`
+}
+
+func decodeUserRow(r userRow) auth.User {
+	scopes := append([]string(nil), auth.AllUserScopes...)
+	if r.ScopesJSON != "" {
+		var parsed []string
+		if json.Unmarshal([]byte(r.ScopesJSON), &parsed) == nil {
+			scopes = parsed
+		}
+	}
+	var allowed *[]string
+	if r.AllowedInstancesJSON != nil && *r.AllowedInstancesJSON != "" {
+		var parsed []string
+		if json.Unmarshal([]byte(*r.AllowedInstancesJSON), &parsed) == nil {
+			allowed = &parsed
+		}
+	}
+	return auth.User{
+		ID:               r.ID,
+		Username:         r.Username,
+		Role:             r.Role,
+		Scopes:           scopes,
+		AllowedInstances: allowed,
+		Disabled:         r.Disabled != 0,
+		PasswordHash:     r.PasswordHash,
+	}
+}
+
 func (r *adminRepository) ListUsers(ctx context.Context) ([]auth.User, error) {
-	return query[auth.User](ctx, r.executor, "SELECT id,username,role FROM console_users WHERE deleted_at IS NULL ORDER BY username,id")
+	rows, err := query[userRow](ctx, r.executor, "SELECT id,username,role,scopes_json,allowed_instances_json,disabled FROM console_users WHERE deleted_at IS NULL ORDER BY username,id")
+	if err != nil {
+		return nil, err
+	}
+	users := make([]auth.User, 0, len(rows))
+	for _, row := range rows {
+		users = append(users, decodeUserRow(row))
+	}
+	return users, nil
 }
 
 func (r *adminRepository) UpdateAdministratorPassword(ctx context.Context, hash string) error {
@@ -71,24 +117,28 @@ func (r *adminRepository) FindUser(ctx context.Context, value string, byName boo
 	if byName {
 		column = "username"
 	}
-	type row struct {
-		auth.User
-		Hash string `json:"password_hash"`
-	}
-	rows, err := query[row](ctx, r.executor, "SELECT id,username,role,password_hash FROM console_users WHERE "+column+"=? AND deleted_at IS NULL", value)
+	rows, err := query[userRow](ctx, r.executor, "SELECT id,username,role,password_hash,scopes_json,allowed_instances_json,disabled FROM console_users WHERE "+column+"=? AND deleted_at IS NULL", value)
 	if err != nil {
 		return auth.User{}, err
 	}
 	if len(rows) == 0 {
 		return auth.User{}, fault.NotFound()
 	}
-	user := rows[0].User
-	user.PasswordHash = rows[0].Hash
-	return user, nil
+	return decodeUserRow(rows[0]), nil
 }
 
 func (r *adminRepository) CreateUser(ctx context.Context, user auth.User) error {
-	rows, err := query[auth.User](ctx, r.executor, "INSERT INTO console_users(id,username,role,password_hash) SELECT ?,?,?,? WHERE (SELECT count(*) FROM console_users WHERE deleted_at IS NULL) < 100 ON CONFLICT DO NOTHING RETURNING id", user.ID, user.Username, user.Role, user.PasswordHash)
+	scopesRaw, _ := json.Marshal(user.Scopes)
+	var allowedRaw any = nil
+	if user.AllowedInstances != nil {
+		b, _ := json.Marshal(*user.AllowedInstances)
+		allowedRaw = string(b)
+	}
+	disabledVal := 0
+	if user.Disabled {
+		disabledVal = 1
+	}
+	rows, err := query[auth.User](ctx, r.executor, "INSERT INTO console_users(id,username,role,password_hash,scopes_json,allowed_instances_json,disabled) SELECT ?,?,?,?,?,?,? WHERE (SELECT count(*) FROM console_users WHERE deleted_at IS NULL) < 100 ON CONFLICT DO NOTHING RETURNING id", user.ID, user.Username, user.Role, user.PasswordHash, string(scopesRaw), allowedRaw, disabledVal)
 	if err != nil {
 		return err
 	}
@@ -96,6 +146,53 @@ func (r *adminRepository) CreateUser(ctx context.Context, user auth.User) error 
 		return fault.New("conflict", "用户名已存在或账号数量已达上限")
 	}
 	return nil
+}
+
+func (r *adminRepository) UpdateUser(ctx context.Context, id string, patch auth.UserPatch) (auth.User, error) {
+	sets := []string{}
+	args := []any{}
+	if patch.PasswordHash != nil {
+		sets = append(sets, "password_hash=?")
+		args = append(args, *patch.PasswordHash)
+	}
+	if patch.Role != nil {
+		sets = append(sets, "role=?")
+		args = append(args, *patch.Role)
+	}
+	if patch.Scopes != nil {
+		b, _ := json.Marshal(*patch.Scopes)
+		sets = append(sets, "scopes_json=?")
+		args = append(args, string(b))
+	}
+	if patch.SetAllowedInstances {
+		sets = append(sets, "allowed_instances_json=?")
+		if patch.AllowedInstances == nil {
+			args = append(args, nil)
+		} else {
+			b, _ := json.Marshal(*patch.AllowedInstances)
+			args = append(args, string(b))
+		}
+	}
+	if patch.Disabled != nil {
+		sets = append(sets, "disabled=?")
+		if *patch.Disabled {
+			args = append(args, 1)
+		} else {
+			args = append(args, 0)
+		}
+	}
+	if len(sets) == 0 {
+		return auth.User{}, fault.New("invalid_request", "缺少更新字段")
+	}
+	args = append(args, id)
+	rows, err := query[userRow](ctx, r.executor, "UPDATE console_users SET "+strings.Join(sets, ",")+" WHERE id=? AND deleted_at IS NULL RETURNING id,username,role,scopes_json,allowed_instances_json,disabled", args...)
+	if err != nil {
+		return auth.User{}, err
+	}
+	if len(rows) == 0 {
+		return auth.User{}, fault.NotFound()
+	}
+	return decodeUserRow(rows[0]), nil
 }
 
 func (r *adminRepository) DeleteUser(ctx context.Context, id string) error {

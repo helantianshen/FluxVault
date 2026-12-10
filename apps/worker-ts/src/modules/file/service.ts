@@ -8,7 +8,7 @@ import {
 } from "./policy";
 import type { FileFilter, Folder, Share, VaultFile } from "./model";
 import type { Principal } from "../identity/model";
-import { hasScope, owner } from "../identity/policy";
+import { canAccessInstance, hasScope, owner } from "../identity/policy";
 import { acceptUpload, metadataOnlyDelete } from "../storage/policy";
 import type { Upload } from "./model";
 import type { FileRepository } from "./repo";
@@ -26,6 +26,8 @@ export class Files {
     if (!hasScope(p, "upload"))
       throw new Fault("forbidden", "需要 upload 权限");
     validateName(input.name);
+    if (!canAccessInstance(p, input.instanceID))
+      throw new Fault("forbidden", "无权使用该存储实例");
     const instance = await this.instances.getForUpload(
       input.instanceID,
       input.visibility,
@@ -123,6 +125,8 @@ export class Files {
     if (!hasScope(p, "upload"))
       throw new Fault("forbidden", "需要 upload 权限");
     validateName(input.name);
+    if (!canAccessInstance(p, input.instanceID))
+      throw new Fault("forbidden", "无权使用该存储实例");
     const instance = await this.instances.getForUpload(
       input.instanceID,
       input.visibility,
@@ -154,21 +158,44 @@ export class Files {
   /** 按读取权限收紧文件归属条件，再执行分页查询 */
   async list(p: Principal, filter: FileFilter) {
     if (!hasScope(p, "read")) throw new Fault("forbidden", "需要 read 权限");
-    return this.fileRepo.listFiles({
+    if (
+      !p.admin &&
+      p.allowedInstances &&
+      filter.instanceID &&
+      !p.allowedInstances.includes(filter.instanceID)
+    ) {
+      return {
+        items: [],
+        total: 0,
+        limit: filter.limit,
+        offset: filter.offset,
+      };
+    }
+    const page = await this.fileRepo.listFiles({
       ...filter,
       ownerID: p.admin ? undefined : owner(p),
     });
+    if (!p.admin && p.allowedInstances) {
+      const allowed = new Set(p.allowedInstances);
+      const items = page.items.filter((f) => allowed.has(f.instanceID));
+      return { ...page, items, total: items.length };
+    }
+    return page;
   }
   /** 返回有权读取的文件，无权限时隐藏资源是否存在 */
   async get(p: Principal, id: string) {
     const file = await this.fileRepo.findFile(id);
-    if (!p.admin && (!hasScope(p, "read") || file.ownerID !== owner(p)))
+    if (
+      (!p.admin && (!hasScope(p, "read") || file.ownerID !== owner(p))) ||
+      !canAccessInstance(p, file.instanceID)
+    )
       throw notFound();
     return file;
   }
   /** 验证下载权限和状态，正文按需读取以允许协议层复用缓存 */
   async download(p: Principal, id: string, mode: string) {
     const file = await this.fileRepo.findFile(id);
+    if (!canAccessInstance(p, file.instanceID)) throw notFound();
     downloadable(file, p);
     if (mode === "direct")
       throw new Fault(
@@ -188,7 +215,8 @@ export class Files {
   /** 先持久化 deleting，再按 Provider 语义删除正文和元数据 */
   async delete(p: Principal, id: string) {
     let file = await this.fileRepo.findFile(id);
-    if (!canDelete(file, p)) throw notFound();
+    if (!canDelete(file, p) || !canAccessInstance(p, file.instanceID))
+      throw notFound();
     const instance = await this.instances.get(file.instanceID);
     file = await this.fileRepo.beginDelete(id);
     // Telegram 或尚未落盘的 pending 记录仅清理元数据；其他 Provider 在正文删除成功后清理记录
@@ -225,6 +253,8 @@ export class Files {
     );
   }
   async createFolder(p: Principal, name: string, parentID: string | null) {
+    if (!hasScope(p, "upload"))
+      throw new Fault("forbidden", "需要 upload 权限");
     validateFolderName(name);
     if (parentID) await this.getFolder(p, parentID);
     const now = new Date().toISOString();
@@ -281,7 +311,13 @@ export class Files {
     },
   ) {
     const file = await this.fileRepo.findFile(id);
-    if (!canRead(file, p) && !canDelete(file, p)) throw notFound();
+    if (
+      (!canRead(file, p) && !canDelete(file, p)) ||
+      !canAccessInstance(p, file.instanceID)
+    )
+      throw notFound();
+    if (!hasScope(p, "delete"))
+      throw new Fault("forbidden", "需要 delete 权限");
     const nextPatch = { ...patch };
     if (nextPatch.name !== undefined) {
       const trimmed = nextPatch.name.trim();
@@ -298,6 +334,8 @@ export class Files {
     return this.fileRepo.updateFile(id, nextPatch);
   }
   async listShares(p: Principal) {
+    if (!hasScope(p, "read") && !hasScope(p, "share"))
+      throw new Fault("forbidden", "需要查看或分享权限");
     return this.fileRepo.listShares(p.admin ? undefined : owner(p));
   }
   async createShare(
@@ -309,6 +347,7 @@ export class Files {
       allowVideoPlay?: boolean;
     },
   ) {
+    if (!hasScope(p, "share")) throw new Fault("forbidden", "需要 share 权限");
     const unique: string[] = [];
     const seen = new Set<string>();
     let firstName = "";
@@ -369,6 +408,7 @@ export class Files {
       revoked?: boolean;
     },
   ) {
+    if (!hasScope(p, "share")) throw new Fault("forbidden", "需要 share 权限");
     const existing = await this.fileRepo.findShare(id);
     if (!p.admin && existing.ownerID !== owner(p)) throw notFound();
     const nextPatch = { ...patch };
@@ -385,6 +425,7 @@ export class Files {
     return this.fileRepo.updateShare(id, nextPatch);
   }
   async deleteShare(p: Principal, id: string) {
+    if (!hasScope(p, "share")) throw new Fault("forbidden", "需要 share 权限");
     const existing = await this.fileRepo.findShare(id);
     if (!p.admin && existing.ownerID !== owner(p)) throw notFound();
     await this.fileRepo.deleteShare(id);

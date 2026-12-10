@@ -3,9 +3,11 @@ import type { HTTPEnv } from "../../httpx/types";
 import { json } from "../../httpx/validation";
 import type { AdminAuthenticator } from "./model";
 import {
+  changePasswordSchema,
   loginSchema,
   pairStatusSchema,
   pairSyncSchema,
+  updateUserSchema,
   userSchema,
 } from "./schema";
 import { requireAdmin } from "./middleware";
@@ -44,6 +46,15 @@ export function authRoutes(
     });
   });
   app.get("/me", session, (c) => c.json(c.get("consoleUser")));
+  app.post("/password", session, async (c) => {
+    const input = await json(c, changePasswordSchema);
+    await auth.changePassword(
+      c.get("consoleUser").id,
+      input.current_password,
+      input.new_password,
+    );
+    return c.body(null, 204);
+  });
   return app;
 }
 
@@ -57,8 +68,18 @@ export function userRoutes(
   app.post("/", async (c) => {
     const input = await json(c, userSchema);
     return c.json(
-      await auth.createUser(input.username, input.password, input.role),
+      await auth.createUser(input.username, input.password, input.role, {
+        scopes: input.scopes,
+        allowed_instances: input.allowed_instances,
+        disabled: input.disabled,
+      }),
       201,
+    );
+  });
+  app.patch("/:id", async (c) => {
+    const input = await json(c, updateUserSchema);
+    return c.json(
+      await auth.updateUser(c.get("consoleUser").id, c.req.param("id"), input),
     );
   });
   app.delete("/:id", async (c) => {

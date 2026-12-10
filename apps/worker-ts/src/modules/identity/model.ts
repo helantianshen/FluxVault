@@ -1,10 +1,12 @@
 export type Scope = "upload" | "read" | "delete";
+export type UserScope = Scope | "share";
 export type KeyStatus = "enabled" | "disabled" | "revoked";
 export interface Principal {
   admin: boolean;
   keyID?: string;
   userID?: string;
-  scopes: Scope[];
+  scopes: UserScope[];
+  allowedInstances?: string[] | null;
 }
 export interface APIKey {
   id: string;

@@ -20,6 +20,26 @@ var (
 	errProtectedUser = fault.New("conflict", "不能删除受保护账号或当前登录的账号")
 )
 
+func normalizeUserScopes(scopes []string) ([]string, bool) {
+	if len(scopes) == 0 {
+		return nil, true
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(scopes))
+	for _, sc := range scopes {
+		switch sc {
+		case "read", "upload", "delete", "share":
+			if !seen[sc] {
+				seen[sc] = true
+				out = append(out, sc)
+			}
+		default:
+			return nil, false
+		}
+	}
+	return out, true
+}
+
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	s.mu.Lock()
 	rootName := s.username
@@ -32,14 +52,21 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	if !initialized {
 		return users, nil
 	}
-	return append([]User{{ID: "root", Username: rootName, Role: "admin"}}, users...), nil
+	return append([]User{{ID: "root", Username: rootName, Role: "admin", Scopes: append([]string(nil), AllUserScopes...)}}, users...), nil
 }
 
-func (s *Service) CreateUser(ctx context.Context, username, password, role string) (User, error) {
+func (s *Service) CreateUser(ctx context.Context, username, password, role string, scopes []string, allowedInstances *[]string, disabled bool) (User, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || len(username) > 120 || strings.ContainsFunc(username, unicode.IsControl) ||
 		len(password) < 8 || len(password) > 72 || (role != "admin" && role != "member") {
 		return User{}, errUserInput
+	}
+	normScopes, ok := normalizeUserScopes(scopes)
+	if !ok {
+		return User{}, errUserInput
+	}
+	if scopes == nil {
+		normScopes = append([]string(nil), AllUserScopes...)
 	}
 	s.mu.Lock()
 	rootName := s.username
@@ -51,8 +78,122 @@ func (s *Service) CreateUser(ctx context.Context, username, password, role strin
 	if err != nil {
 		return User{}, err
 	}
-	user := User{ID: uuid.NewString(), Username: username, Role: role, PasswordHash: string(hash)}
+	user := User{
+		ID:               uuid.NewString(),
+		Username:         username,
+		Role:             role,
+		Scopes:           normScopes,
+		AllowedInstances: allowedInstances,
+		Disabled:         disabled,
+		PasswordHash:     string(hash),
+	}
 	return user, s.users.CreateUser(ctx, user)
+}
+
+func (s *Service) UpdateUser(ctx context.Context, caller, id string, password *string, role *string, scopes *[]string, setAllowed bool, allowed *[]string, disabled *bool) (User, error) {
+	if id == "root" {
+		if role != nil || scopes != nil || setAllowed || disabled != nil {
+			return User{}, fault.New("conflict", "初始管理员账号仅支持修改密码")
+		}
+		if password == nil || len(*password) < 8 || len(*password) > 72 {
+			return User{}, errUserInput
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(*password), 12)
+		if err != nil {
+			return User{}, err
+		}
+		s.mu.Lock()
+		rootName := s.username
+		repo := s.repo
+		s.mu.Unlock()
+		if repo != nil {
+			if err := repo.UpdateAdministratorPassword(ctx, string(hash)); err != nil {
+				return User{}, err
+			}
+		}
+		s.mu.Lock()
+		s.hash = hash
+		s.mu.Unlock()
+		return User{ID: "root", Username: rootName, Role: "admin", Scopes: append([]string(nil), AllUserScopes...)}, nil
+	}
+	if caller == id && ((disabled != nil && *disabled) || (role != nil && *role == "member")) {
+		return User{}, fault.New("conflict", "不能禁用或降级当前登录的账号")
+	}
+	var patch UserPatch
+	if password != nil {
+		if len(*password) < 8 || len(*password) > 72 {
+			return User{}, errUserInput
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(*password), 12)
+		if err != nil {
+			return User{}, err
+		}
+		h := string(hash)
+		patch.PasswordHash = &h
+	}
+	if role != nil {
+		if *role != "admin" && *role != "member" {
+			return User{}, errUserInput
+		}
+		patch.Role = role
+	}
+	if scopes != nil {
+		norm, ok := normalizeUserScopes(*scopes)
+		if !ok {
+			return User{}, errUserInput
+		}
+		patch.Scopes = &norm
+	}
+	if setAllowed {
+		patch.SetAllowedInstances = true
+		patch.AllowedInstances = allowed
+	}
+	if disabled != nil {
+		patch.Disabled = disabled
+	}
+	return s.users.UpdateUser(ctx, id, patch)
+}
+
+func (s *Service) ChangePassword(ctx context.Context, caller, currentPassword, newPassword string) error {
+	if len(newPassword) < 8 || len(newPassword) > 72 {
+		return errUserInput
+	}
+	if caller == "root" {
+		s.mu.Lock()
+		currentHash := append([]byte(nil), s.hash...)
+		repo := s.repo
+		s.mu.Unlock()
+		if bcrypt.CompareHashAndPassword(currentHash, []byte(currentPassword)) != nil {
+			return ErrCredentials
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), 12)
+		if err != nil {
+			return err
+		}
+		if repo != nil {
+			if err := repo.UpdateAdministratorPassword(ctx, string(hash)); err != nil {
+				return err
+			}
+		}
+		s.mu.Lock()
+		s.hash = hash
+		s.mu.Unlock()
+		return nil
+	}
+	user, err := s.users.FindUser(ctx, caller, false)
+	if err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(currentPassword)) != nil {
+		return ErrCredentials
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), 12)
+	if err != nil {
+		return err
+	}
+	h := string(hash)
+	_, err = s.users.UpdateUser(ctx, caller, UserPatch{PasswordHash: &h})
+	return err
 }
 
 func (s *Service) DeleteUser(ctx context.Context, caller, id string) error {
@@ -108,6 +249,32 @@ func (m *memoryUsers) CreateUser(_ context.Context, user User) error {
 	}
 	m.values[user.ID] = user
 	return nil
+}
+
+func (m *memoryUsers) UpdateUser(_ context.Context, id string, patch UserPatch) (User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	user, ok := m.values[id]
+	if !ok {
+		return User{}, fault.NotFound()
+	}
+	if patch.PasswordHash != nil {
+		user.PasswordHash = *patch.PasswordHash
+	}
+	if patch.Role != nil {
+		user.Role = *patch.Role
+	}
+	if patch.Scopes != nil {
+		user.Scopes = *patch.Scopes
+	}
+	if patch.SetAllowedInstances {
+		user.AllowedInstances = patch.AllowedInstances
+	}
+	if patch.Disabled != nil {
+		user.Disabled = *patch.Disabled
+	}
+	m.values[id] = user
+	return user, nil
 }
 
 func (m *memoryUsers) DeleteUser(_ context.Context, id string) error {

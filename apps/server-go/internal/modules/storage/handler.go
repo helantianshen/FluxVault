@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fluxvault/server-go/internal/httpx"
+	"fluxvault/server-go/internal/modules/identity"
 
 	"github.com/gin-gonic/gin"
 )
@@ -54,9 +55,17 @@ func (h *Handler) List(c *gin.Context) {
 		httpx.Error(c, err)
 		return
 	}
+	var principal identity.Principal
+	if raw, ok := c.Get("principal"); ok {
+		if p, ok := raw.(identity.Principal); ok {
+			principal = p
+		}
+	}
 	result := []InstanceDTO{}
 	for _, i := range items {
-		result = append(result, instanceDTO(i, h.service.IsConfigured(i)))
+		if principal.Admin || principal.CanAccessInstance(i.ID) {
+			result = append(result, instanceDTO(i, h.service.IsConfigured(i)))
+		}
 	}
 	c.JSON(200, instanceListResponse{Items: result})
 }

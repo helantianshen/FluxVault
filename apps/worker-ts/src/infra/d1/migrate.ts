@@ -31,7 +31,10 @@ const BASE_STATEMENTS = [
     username TEXT NOT NULL CHECK (length(username) BETWEEN 1 AND 120),
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
-    deleted_at TEXT
+    deleted_at TEXT,
+    scopes_json TEXT NOT NULL DEFAULT '["read","upload","delete","share"]',
+    allowed_instances_json TEXT,
+    disabled INTEGER NOT NULL DEFAULT 0
   ) STRICT`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_console_users_active_name ON console_users(username) WHERE deleted_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS folders (
@@ -173,6 +176,29 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
     await db
       .prepare(
         "ALTER TABLE storage_instances ADD COLUMN credentials_enc TEXT NOT NULL DEFAULT ''",
+      )
+      .run();
+  }
+
+  const userCols = await columnNames(db, "console_users");
+  if (!userCols.has("scopes_json")) {
+    await db
+      .prepare(
+        `ALTER TABLE console_users ADD COLUMN scopes_json TEXT NOT NULL DEFAULT '["read","upload","delete","share"]'`,
+      )
+      .run();
+  }
+  if (!userCols.has("allowed_instances_json")) {
+    await db
+      .prepare(
+        "ALTER TABLE console_users ADD COLUMN allowed_instances_json TEXT",
+      )
+      .run();
+  }
+  if (!userCols.has("disabled")) {
+    await db
+      .prepare(
+        "ALTER TABLE console_users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0",
       )
       .run();
   }

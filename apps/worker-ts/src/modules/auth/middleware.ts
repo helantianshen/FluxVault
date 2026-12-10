@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from "hono";
 import type { HTTPEnv } from "../../httpx/types";
 import { Fault } from "../../fault";
 import type { Keys } from "../identity/service";
-import type { AdminAuthenticator } from "./model";
+import { ALL_USER_SCOPES, type AdminAuthenticator } from "./model";
 
 /** 只接受单个 Bearer 凭据，其余形式交由认证服务统一拒绝 */
 const bearer = (header: string | undefined) =>
@@ -16,7 +16,8 @@ export function authMiddleware(auth: AdminAuthenticator, keys: Keys) {
     c.set("principal", {
       admin: user.role === "admin",
       userID: user.id,
-      scopes: [],
+      scopes: user.scopes ?? [...ALL_USER_SCOPES],
+      allowedInstances: user.allowed_instances ?? null,
     });
     await next();
   };

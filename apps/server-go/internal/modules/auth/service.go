@@ -216,6 +216,9 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 	if !known {
 		user, err := s.users.FindUser(ctx, username, true)
 		if err == nil {
+			if user.Disabled {
+				return "", time.Time{}, fault.New("forbidden", "该账号已被禁用，请联系管理员")
+			}
 			id, hash, known = user.ID, []byte(user.PasswordHash), true
 		} else if !errors.Is(err, fault.ErrNotFound) {
 			return "", time.Time{}, err
@@ -252,13 +255,13 @@ func (s *Service) Verify(ctx context.Context, raw string) (User, error) {
 		return User{}, ErrAdminSession
 	}
 	if claims.ID == "" && claims.Subject == rootUsername {
-		return User{ID: "root", Username: rootUsername, Role: "admin"}, nil
+		return User{ID: "root", Username: rootUsername, Role: "admin", Scopes: append([]string(nil), AllUserScopes...)}, nil
 	}
 	if claims.ID == "" {
 		return User{}, ErrAdminSession
 	}
 	user, err := s.users.FindUser(ctx, claims.ID, false)
-	if errors.Is(err, fault.ErrNotFound) || (err == nil && user.Username != claims.Subject) {
+	if errors.Is(err, fault.ErrNotFound) || (err == nil && (user.Username != claims.Subject || user.Disabled)) {
 		return User{}, ErrAdminSession
 	}
 	return user, err

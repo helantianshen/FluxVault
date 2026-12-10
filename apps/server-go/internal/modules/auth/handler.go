@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"time"
 
 	"fluxvault/server-go/internal/httpx"
@@ -110,19 +111,109 @@ func (h *Handler) ListUsers(c *gin.Context) {
 
 func (h *Handler) CreateUser(c *gin.Context) {
 	var input struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		Role     string `json:"role"`
+		Username         string    `json:"username"`
+		Password         string    `json:"password"`
+		Role             string    `json:"role"`
+		Scopes           []string  `json:"scopes"`
+		AllowedInstances *[]string `json:"allowed_instances"`
+		Disabled         bool      `json:"disabled"`
 	}
 	if !httpx.Decode(c, &input) {
 		return
 	}
-	user, err := h.service.CreateUser(c.Request.Context(), input.Username, input.Password, input.Role)
+	user, err := h.service.CreateUser(c.Request.Context(), input.Username, input.Password, input.Role, input.Scopes, input.AllowedInstances, input.Disabled)
 	if err != nil {
 		httpx.Error(c, err)
 		return
 	}
 	c.JSON(201, user)
+}
+
+func (h *Handler) UpdateUser(c *gin.Context) {
+	var raw map[string]json.RawMessage
+	if !httpx.Decode(c, &raw) {
+		return
+	}
+	if len(raw) == 0 {
+		httpx.Error(c, errUserInput)
+		return
+	}
+	var (
+		password   *string
+		role       *string
+		scopes     *[]string
+		setAllowed bool
+		allowed    *[]string
+		disabled   *bool
+	)
+	for k, v := range raw {
+		switch k {
+		case "password":
+			var s string
+			if json.Unmarshal(v, &s) != nil {
+				httpx.Error(c, errUserInput)
+				return
+			}
+			password = &s
+		case "role":
+			var s string
+			if json.Unmarshal(v, &s) != nil {
+				httpx.Error(c, errUserInput)
+				return
+			}
+			role = &s
+		case "scopes":
+			var sc []string
+			if json.Unmarshal(v, &sc) != nil {
+				httpx.Error(c, errUserInput)
+				return
+			}
+			scopes = &sc
+		case "allowed_instances":
+			setAllowed = true
+			if string(v) != "null" {
+				var list []string
+				if json.Unmarshal(v, &list) != nil {
+					httpx.Error(c, errUserInput)
+					return
+				}
+				allowed = &list
+			}
+		case "disabled":
+			var b bool
+			if json.Unmarshal(v, &b) != nil {
+				httpx.Error(c, errUserInput)
+				return
+			}
+			disabled = &b
+		default:
+			httpx.Error(c, errUserInput)
+			return
+		}
+	}
+	caller := c.MustGet("console_user").(User)
+	user, err := h.service.UpdateUser(c.Request.Context(), caller.ID, c.Param("id"), password, role, scopes, setAllowed, allowed, disabled)
+	if err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.JSON(200, user)
+}
+
+func (h *Handler) ChangePassword(c *gin.Context) {
+	var input struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if !httpx.Decode(c, &input) {
+		return
+	}
+	caller := c.MustGet("console_user").(User)
+	if err := h.service.ChangePassword(c.Request.Context(), caller.ID, input.CurrentPassword, input.NewPassword); err != nil {
+		httpx.Error(c, err)
+		return
+	}
+	c.Status(204)
 }
 
 func (h *Handler) DeleteUser(c *gin.Context) {

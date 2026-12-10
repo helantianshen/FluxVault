@@ -33,7 +33,16 @@ func (a *Auth) Console(c *gin.Context) {
 		return
 	}
 	c.Set("console_user", user)
-	c.Set("principal", identity.Principal{Admin: user.Role == "admin", UserID: user.ID})
+	scopes := user.Scopes
+	if scopes == nil {
+		scopes = append([]string(nil), auth.AllUserScopes...)
+	}
+	c.Set("principal", identity.Principal{
+		Admin:            user.Role == "admin",
+		UserID:           user.ID,
+		Scopes:           scopes,
+		AllowedInstances: user.AllowedInstances,
+	})
 	c.Next()
 }
 

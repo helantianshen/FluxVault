@@ -78,6 +78,9 @@ func (s *Service) Upload(ctx context.Context, p identity.Principal, cmd UploadIn
 	if cmd.Visibility != "private" && cmd.Visibility != "public" {
 		return File{}, ErrVisibility
 	}
+	if !p.CanAccessInstance(cmd.InstanceID) {
+		return File{}, fault.New("forbidden", "无权使用该存储实例")
+	}
 	instance, err := s.instances.ForUpload(ctx, cmd.InstanceID, cmd.Visibility)
 	if err != nil {
 		return File{}, err
@@ -148,6 +151,9 @@ func (s *Service) RegisterReadyFile(ctx context.Context, p identity.Principal, i
 	if err := ValidateName(name); err != nil {
 		return File{}, err
 	}
+	if !p.CanAccessInstance(instanceID) {
+		return File{}, fault.New("forbidden", "无权使用该存储实例")
+	}
 	instance, err := s.instances.ForUpload(ctx, instanceID, visibility)
 	if err != nil {
 		return File{}, err
@@ -187,7 +193,26 @@ func (s *Service) List(ctx context.Context, p identity.Principal, filter Filter)
 	if !p.Admin {
 		filter.OwnerID = p.Owner()
 	}
-	return s.fileRepo.ListFiles(ctx, filter)
+	if !p.Admin && p.AllowedInstances != nil {
+		if filter.InstanceID != "" && !p.CanAccessInstance(filter.InstanceID) {
+			return Page{Items: []File{}, Total: 0, Limit: filter.Limit, Offset: filter.Offset}, nil
+		}
+	}
+	page, err := s.fileRepo.ListFiles(ctx, filter)
+	if err != nil {
+		return page, err
+	}
+	if !p.Admin && p.AllowedInstances != nil {
+		filtered := make([]File, 0, len(page.Items))
+		for _, item := range page.Items {
+			if p.CanAccessInstance(item.InstanceID) {
+				filtered = append(filtered, item)
+			}
+		}
+		page.Items = filtered
+		page.Total = len(filtered)
+	}
+	return page, nil
 }
 
 // Get 仅返回管理员或有读取权限的所有者可见的文件元数据
@@ -196,7 +221,7 @@ func (s *Service) Get(ctx context.Context, p identity.Principal, id string) (Fil
 	if err != nil {
 		return f, err
 	}
-	if !p.Admin && (!p.Has("read") || f.OwnerID != p.Owner()) {
+	if (!p.Admin && (!p.Has("read") || f.OwnerID != p.Owner())) || !p.CanAccessInstance(f.InstanceID) {
 		return File{}, fault.NotFound()
 	}
 	return f, nil
@@ -207,6 +232,9 @@ func (s *Service) Download(ctx context.Context, p identity.Principal, id, mode s
 	f, err := s.fileRepo.FindFile(ctx, id)
 	if err != nil {
 		return f, nil, err
+	}
+	if !p.CanAccessInstance(f.InstanceID) {
+		return f, nil, fault.NotFound()
 	}
 	if err = f.Downloadable(p); err != nil {
 		return f, nil, err
@@ -232,7 +260,7 @@ func (s *Service) Delete(ctx context.Context, p identity.Principal, id string) e
 	if err != nil {
 		return err
 	}
-	if !f.CanDelete(p) {
+	if !f.CanDelete(p) || !p.CanAccessInstance(f.InstanceID) {
 		return fault.NotFound()
 	}
 	instance, err := s.instances.Get(ctx, f.InstanceID)
@@ -281,6 +309,9 @@ func (s *Service) ListFolders(ctx context.Context, p identity.Principal, parentF
 
 // CreateFolder 校验名称与父目录后创建文件夹
 func (s *Service) CreateFolder(ctx context.Context, p identity.Principal, name string, parentID *string) (Folder, error) {
+	if !p.Has("upload") {
+		return Folder{}, ErrUploadScope
+	}
 	if err := ValidateFolderName(name); err != nil {
 		return Folder{}, err
 	}
@@ -351,8 +382,11 @@ func (s *Service) UpdateFile(ctx context.Context, p identity.Principal, id strin
 	if err != nil {
 		return File{}, err
 	}
-	if !f.CanRead(p) && !f.CanDelete(p) {
+	if (!f.CanRead(p) && !f.CanDelete(p)) || !p.CanAccessInstance(f.InstanceID) {
 		return File{}, fault.NotFound()
+	}
+	if !p.Has("delete") {
+		return File{}, fault.New("forbidden", "需要 delete 权限")
 	}
 	if name != nil {
 		trimmed := strings.TrimSpace(*name)
@@ -391,6 +425,9 @@ func newShareCode() (string, error) {
 
 // ListShares 列出当前身份可见的分享记录
 func (s *Service) ListShares(ctx context.Context, p identity.Principal) ([]Share, error) {
+	if !p.Has("read") && !p.Has("share") {
+		return nil, fault.New("forbidden", "需要查看或分享权限")
+	}
 	owner := ""
 	if !p.Admin {
 		owner = p.Owner()
@@ -400,6 +437,9 @@ func (s *Service) ListShares(ctx context.Context, p identity.Principal) ([]Share
 
 // CreateShare 校验目标文件并生成带可选有效期的分享记录
 func (s *Service) CreateShare(ctx context.Context, p identity.Principal, title string, fileIDs []string, expiresAt *time.Time, allowVideoPlay bool) (Share, error) {
+	if !p.Has("share") {
+		return Share{}, fault.New("forbidden", "需要 share 权限")
+	}
 	if len(fileIDs) == 0 || len(fileIDs) > 50 {
 		return Share{}, fault.New("invalid_request", "请选择 1 至 50 个文件进行分享")
 	}

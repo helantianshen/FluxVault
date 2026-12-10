@@ -4,6 +4,7 @@ import type { HTTPEnv } from "../../httpx/types";
 import { instanceDTO } from "./dto";
 import { json } from "../../httpx/validation";
 import { requireAdmin } from "../auth/middleware";
+import { canAccessInstance } from "../identity/policy";
 import { createInstanceSchema, updateInstanceSchema } from "./schema";
 
 /** 注册管理员的存储实例接口，每条路由保留管理员认证 */
@@ -12,14 +13,15 @@ export function instancesRoutes(
   auth: MiddlewareHandler<HTTPEnv>,
 ) {
   const app = new Hono<HTTPEnv>();
-  // 返回全部实例的安全展示数据
-  app.get("/", auth, async (c) =>
-    c.json({
-      items: (await instances.list()).map((i) =>
-        instanceDTO(i, instances.isConfigured(i)),
-      ),
-    }),
-  );
+  // 返回当前用户有权访问的实例展示数据
+  app.get("/", auth, async (c) => {
+    const principal = c.get("principal");
+    return c.json({
+      items: (await instances.list())
+        .filter((i) => canAccessInstance(principal, i.id))
+        .map((i) => instanceDTO(i, instances.isConfigured(i))),
+    });
+  });
   // 创建实例前按 Schema 校验 Provider 与 Secret 引用或内联凭据
   app.post("/", auth, requireAdmin, async (c) => {
     const input = await json(c, createInstanceSchema);

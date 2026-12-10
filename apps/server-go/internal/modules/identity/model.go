@@ -6,10 +6,11 @@ import "time"
 
 // Principal 保存一次请求的管理员身份或 API Key 权限
 type Principal struct {
-	Admin  bool
-	UserID string
-	KeyID  string
-	Scopes []string
+	Admin            bool
+	UserID           string
+	KeyID            string
+	Scopes           []string
+	AllowedInstances *[]string
 }
 
 // APIKey 保存密钥摘要和生命周期元数据，Hash 不进入 HTTP 响应

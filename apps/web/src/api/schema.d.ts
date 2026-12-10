@@ -35,6 +35,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 当前登录账号修改密码 */
+        post: operations["consoleChangePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/users/{id}": {
         parameters: {
             query?: never;
@@ -52,7 +69,8 @@ export interface paths {
         delete: operations["consoleDeleteUser"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** 管理员更新账号密码、角色或权限范围 */
+        patch: operations["consoleUpdateUser"];
         trace?: never;
     };
     "/admin/v1/uploads/init": {
@@ -461,6 +479,9 @@ export interface components {
             username: string;
             /** @enum {string} */
             role: "admin" | "member";
+            scopes?: ("read" | "upload" | "delete" | "share")[];
+            allowed_instances?: string[] | null;
+            disabled?: boolean;
         };
         Error: {
             error: {
@@ -719,6 +740,9 @@ export interface operations {
                     password: string;
                     /** @enum {string} */
                     role: "admin" | "member";
+                    scopes?: ("read" | "upload" | "delete" | "share")[];
+                    allowed_instances?: string[] | null;
+                    disabled?: boolean;
                 };
             };
         };
@@ -731,6 +755,32 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConsoleUser"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    consoleChangePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    current_password: string;
+                    new_password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 密码已更新 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -752,6 +802,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    consoleUpdateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    password?: string;
+                    /** @enum {string} */
+                    role?: "admin" | "member";
+                    scopes?: ("read" | "upload" | "delete" | "share")[];
+                    allowed_instances?: string[] | null;
+                    disabled?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 更新成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleUser"];
+                };
             };
             default: components["responses"]["Error"];
         };

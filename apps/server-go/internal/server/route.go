@@ -56,6 +56,7 @@ func NewRoutes(h Handlers, authentication *middleware.Auth, allowedOrigin string
 	management := admin.Group("/admin/v1", authentication.Console)
 	management.GET("/system", system(h.Mode, h.UploadBytes))
 	management.GET("/auth/me", h.Auth.Me)
+	management.POST("/auth/password", h.Auth.ChangePassword)
 	fileRoutes(management, h.Files)
 	management.POST("/uploads/init", h.Files.InitChunkUpload)
 	management.PUT("/uploads/:id/chunks/:index", h.Files.UploadChunk)
@@ -82,6 +83,7 @@ func NewRoutes(h Handlers, authentication *middleware.Auth, allowedOrigin string
 	privileged.POST("/keys/:id/rotate", h.Keys.Rotate)
 	privileged.GET("/users", h.Auth.ListUsers)
 	privileged.POST("/users", h.Auth.CreateUser)
+	privileged.PATCH("/users/:id", h.Auth.UpdateUser)
 	privileged.DELETE("/users/:id", h.Auth.DeleteUser)
 	return Routes{Public: public, Admin: admin}
 }

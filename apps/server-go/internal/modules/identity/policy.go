@@ -7,9 +7,14 @@ import (
 	"time"
 )
 
-// Has 检查管理员身份或已认证密钥是否具有指定 scope
+// Has 检查管理员身份、控制台用户或已认证密钥是否具有指定 scope
 func (p Principal) Has(scope string) bool {
-	return p.Admin || p.UserID != "" || (p.KeyID != "" && slices.Contains(p.Scopes, scope))
+	return p.Admin || slices.Contains(p.Scopes, scope)
+}
+
+// CanAccessInstance 检查请求身份是否有权访问指定存储实例
+func (p Principal) CanAccessInstance(instanceID string) bool {
+	return p.Admin || p.AllowedInstances == nil || slices.Contains(*p.AllowedInstances, instanceID)
 }
 
 // Owner 为管理员返回系统归属，为 API Key 返回其自身标识

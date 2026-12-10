@@ -1,12 +1,15 @@
 import { compare, hash, getRounds } from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { Fault } from "../../fault";
-import type {
-  AdminAuthenticator,
-  AdministratorStore,
-  ConsoleUser,
-  Users,
+import {
+  ALL_USER_SCOPES,
+  type AdminAuthenticator,
+  type AdministratorStore,
+  type ConsoleUser,
+  type UserPatch,
+  type Users,
 } from "./model";
+import type { UserScope } from "../identity/model";
 import { memoryUsers } from "./users";
 
 function constantTimeEqual(a: string, b: string) {
@@ -170,6 +173,8 @@ export class AdminAuth implements AdminAuthenticator {
       );
     const root = username === this.username;
     const user = root ? undefined : await this.users.findUser(username, true);
+    if (user?.disabled)
+      throw new Fault("forbidden", "该账号已被禁用，请联系管理员");
     const valid = await compare(
       password,
       user?.password_hash ?? this.passwordHash,
@@ -196,13 +201,27 @@ export class AdminAuth implements AdminAuthenticator {
       return this.root();
     const user =
       identity.jti && (await this.users.findUser(identity.jti, false));
-    if (!user || identity.sub !== user.username)
+    if (!user || identity.sub !== user.username || user.disabled)
       throw new Fault("unauthorized", "登录已失效");
-    return { id: user.id, username: user.username, role: user.role };
+    return {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      scopes: user.scopes ?? [...ALL_USER_SCOPES],
+      allowed_instances: user.allowed_instances ?? null,
+      disabled: Boolean(user.disabled),
+    };
   }
 
   private root(): ConsoleUser {
-    return { id: "root", username: this.username, role: "admin" };
+    return {
+      id: "root",
+      username: this.username,
+      role: "admin",
+      scopes: [...ALL_USER_SCOPES],
+      allowed_instances: null,
+      disabled: false,
+    };
   }
 
   async listUsers() {
@@ -213,15 +232,86 @@ export class AdminAuth implements AdminAuthenticator {
     username: string,
     password: string,
     role: ConsoleUser["role"],
+    options?: {
+      scopes?: UserScope[];
+      allowed_instances?: string[] | null;
+      disabled?: boolean;
+    },
   ) {
     if (username === this.username)
       throw new Fault("conflict", "该用户名已存在");
-    const user = { id: crypto.randomUUID(), username, role };
+    const user: ConsoleUser = {
+      id: crypto.randomUUID(),
+      username,
+      role,
+      scopes: options?.scopes?.length ? options.scopes : [...ALL_USER_SCOPES],
+      allowed_instances: options?.allowed_instances ?? null,
+      disabled: Boolean(options?.disabled),
+    };
     await this.users.createUser({
       ...user,
       password_hash: await hash(password, 12),
     });
     return user;
+  }
+
+  async updateUser(caller: string, id: string, patch: UserPatch) {
+    if (id === "root") {
+      if (
+        patch.role !== undefined ||
+        patch.scopes !== undefined ||
+        patch.allowed_instances !== undefined ||
+        patch.disabled !== undefined
+      ) {
+        throw new Fault("conflict", "初始管理员账号仅支持修改密码");
+      }
+      if (!patch.password) {
+        throw new Fault("invalid_request", "请提供新密码");
+      }
+      const nextHash = await hash(patch.password, 12);
+      if (this.adminStore) {
+        await this.adminStore.resetAdministrator(this.username, nextHash);
+      }
+      this.passwordHash = nextHash;
+      return this.root();
+    }
+    if (caller === id && (patch.disabled || patch.role === "member")) {
+      throw new Fault("conflict", "不能禁用或降级当前登录的账号");
+    }
+    const password_hash = patch.password
+      ? await hash(patch.password, 12)
+      : undefined;
+    return this.users.updateUser(id, {
+      password_hash,
+      role: patch.role,
+      scopes: patch.scopes,
+      allowed_instances: patch.allowed_instances,
+      disabled: patch.disabled,
+    });
+  }
+
+  async changePassword(
+    caller: string,
+    currentPassword: string,
+    newPassword: string,
+  ) {
+    if (caller === "root") {
+      const valid = await compare(currentPassword, this.passwordHash);
+      if (!valid) throw new Fault("unauthorized", "当前密码错误");
+      const nextHash = await hash(newPassword, 12);
+      if (this.adminStore) {
+        await this.adminStore.resetAdministrator(this.username, nextHash);
+      }
+      this.passwordHash = nextHash;
+      return;
+    }
+    const user = await this.users.findUser(caller, false);
+    if (!user) throw new Fault("unauthorized", "登录已失效");
+    const valid = await compare(currentPassword, user.password_hash);
+    if (!valid) throw new Fault("unauthorized", "当前密码错误");
+    await this.users.updateUser(caller, {
+      password_hash: await hash(newPassword, 12),
+    });
   }
 
   async deleteUser(caller: string, id: string) {

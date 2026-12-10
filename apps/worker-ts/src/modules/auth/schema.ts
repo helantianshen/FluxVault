@@ -11,6 +11,8 @@ export const loginSchema = z.strictObject({
     .refine((s) => bytes(s) <= 72),
 });
 
+const userScopeEnum = z.enum(["read", "upload", "delete", "share"]);
+
 export const userSchema = z.strictObject({
   username: z
     .string()
@@ -23,6 +25,32 @@ export const userSchema = z.strictObject({
     .string()
     .refine((value) => bytes(value) >= 8 && bytes(value) <= 72),
   role: z.enum(["admin", "member"]),
+  scopes: z.array(userScopeEnum).optional(),
+  allowed_instances: z.array(z.string().min(1)).nullable().optional(),
+  disabled: z.boolean().optional(),
+});
+
+export const updateUserSchema = z
+  .strictObject({
+    password: z
+      .string()
+      .refine((value) => bytes(value) >= 8 && bytes(value) <= 72)
+      .optional(),
+    role: z.enum(["admin", "member"]).optional(),
+    scopes: z.array(userScopeEnum).optional(),
+    allowed_instances: z.array(z.string().min(1)).nullable().optional(),
+    disabled: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0);
+
+export const changePasswordSchema = z.strictObject({
+  current_password: z
+    .string()
+    .min(1)
+    .refine((value) => bytes(value) <= 72),
+  new_password: z
+    .string()
+    .refine((value) => bytes(value) >= 8 && bytes(value) <= 72),
 });
 
 export const pairStatusSchema = z.strictObject({

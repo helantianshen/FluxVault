@@ -19,16 +19,31 @@ type Repository interface {
 	Users
 }
 
+var AllUserScopes = []string{"read", "upload", "delete", "share"}
+
 type User struct {
-	ID           string `json:"id"`
-	Username     string `json:"username"`
-	Role         string `json:"role"`
-	PasswordHash string `json:"-"`
+	ID               string    `json:"id"`
+	Username         string    `json:"username"`
+	Role             string    `json:"role"`
+	Scopes           []string  `json:"scopes,omitempty"`
+	AllowedInstances *[]string `json:"allowed_instances"`
+	Disabled         bool      `json:"disabled"`
+	PasswordHash     string    `json:"-"`
+}
+
+type UserPatch struct {
+	PasswordHash        *string
+	Role                *string
+	Scopes              *[]string
+	SetAllowedInstances bool
+	AllowedInstances    *[]string
+	Disabled            *bool
 }
 
 type Users interface {
 	ListUsers(context.Context) ([]User, error)
 	FindUser(context.Context, string, bool) (User, error)
 	CreateUser(context.Context, User) error
+	UpdateUser(context.Context, string, UserPatch) (User, error)
 	DeleteUser(context.Context, string) error
 }

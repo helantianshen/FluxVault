@@ -71,6 +71,19 @@ paths:
                 role:
                   type: string
                   enum: [admin, member]
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                    enum: [read, upload, delete, share]
+                allowed_instances:
+                  type:
+                    - array
+                    - "null"
+                  items:
+                    type: string
+                disabled:
+                  type: boolean
       responses:
         '201':
           description: 创建成功
@@ -80,7 +93,83 @@ paths:
                 $ref: '#/components/schemas/ConsoleUser'
         default:
           $ref: '#/components/responses/Error'
+  /admin/v1/auth/password:
+    post:
+      operationId: consoleChangePassword
+      summary: 当前登录账号修改密码
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password:
+                  type: string
+                  minLength: 1
+                  maxLength: 72
+                  writeOnly: true
+                new_password:
+                  type: string
+                  minLength: 8
+                  maxLength: 72
+                  writeOnly: true
+      responses:
+        '204':
+          description: 密码已更新
+        default:
+          $ref: '#/components/responses/Error'
   /admin/v1/users/{id}:
+    patch:
+      operationId: consoleUpdateUser
+      summary: 管理员更新账号密码、角色或权限范围
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 72
+                  writeOnly: true
+                role:
+                  type: string
+                  enum: [admin, member]
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                    enum: [read, upload, delete, share]
+                allowed_instances:
+                  type:
+                    - array
+                    - "null"
+                  items:
+                    type: string
+                disabled:
+                  type: boolean
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleUser'
+        default:
+          $ref: '#/components/responses/Error'
     delete:
       operationId: consoleDeleteUser
       summary: 管理员删除面板账号
@@ -916,6 +1005,19 @@ components:
         role:
           type: string
           enum: [admin, member]
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [read, upload, delete, share]
+        allowed_instances:
+          type:
+            - array
+            - "null"
+          items:
+            type: string
+        disabled:
+          type: boolean
   securitySchemes:
     AdminJWT:
       type: http
