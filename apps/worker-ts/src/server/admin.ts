@@ -13,9 +13,12 @@ export function adminRoutes(s: Services, auth: MiddlewareHandler<HTTPEnv>) {
   app.route("/users", userRoutes(s.auth, auth));
   app.route(
     "/uploads",
-    uploadRoutes(s.files, s.instances, s.objects, s.db, auth),
+    uploadRoutes(s.files, s.instances, s.objects, s.db, auth, s.publicOrigin),
   );
-  app.route("/", fileRoutes(s.files, auth, auth, false, s.preview));
+  app.route(
+    "/",
+    fileRoutes(s.files, auth, auth, false, s.preview, s.publicOrigin),
+  );
   // 管理员认证后返回实际运行模式，null 表示应用不限制存储总量
   app.get("/system", auth, (c) =>
     c.json({

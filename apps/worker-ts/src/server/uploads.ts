@@ -90,6 +90,7 @@ export function uploadRoutes(
   objects: ProviderObjects | undefined,
   db: D1Database | undefined,
   auth: MiddlewareHandler<HTTPEnv>,
+  publicOrigin?: string,
 ) {
   const app = new Hono<HTTPEnv>();
   const memSessions = new Map<
@@ -379,7 +380,7 @@ export function uploadRoutes(
       visibility: body.visibility,
       folderID,
       body: res.body,
-      baseURL: new URL(c.req.url).origin,
+      baseURL: publicOrigin || new URL(c.req.url).origin,
     });
     return c.json(fileDTO(file), 201);
   });

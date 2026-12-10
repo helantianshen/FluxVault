@@ -23,6 +23,7 @@ export function fileRoutes(
   optional: MiddlewareHandler<HTTPEnv>,
   publicCache = false,
   preview?: ImagePreviewer,
+  publicOrigin?: string,
 ) {
   const app = new Hono<HTTPEnv>();
   const resized = new Map<
@@ -190,7 +191,7 @@ export function fileRoutes(
       instanceID: input.instance_id,
       visibility: input.visibility,
       contentType,
-      baseURL: new URL(c.req.url).origin,
+      baseURL: publicOrigin || new URL(c.req.url).origin,
       folderID:
         input.folder_id && input.folder_id !== "root" ? input.folder_id : null,
       body,

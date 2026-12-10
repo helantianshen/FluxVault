@@ -31,7 +31,7 @@ function buildTelegramCaption(
   const url = meta?.shareURL || `/api/v1/files/${id}/content`;
   const created = formatCstTime(meta?.createdAt ?? new Date().toISOString());
   const name = meta?.name || id;
-  const text = `url：${url}\n创建日期：${created}\n大小：${formatTelegramSize(size)}\n文件名称：${name}`;
+  const text = `公开url：${url}\n创建日期：${created}\n大小：${formatTelegramSize(size)}\n文件名称：${name}`;
   return text.length > 1024 ? text.slice(0, 1024) : text;
 }
 
@@ -51,6 +51,29 @@ function extractTelegramFileID(result: {
   );
 }
 
+function sanitizeTelegramFilename(
+  id: string,
+  rawName?: string,
+): {
+  filename: string;
+  ext: string;
+} {
+  const cleaned = (rawName ?? "").replace(/[/\\\p{Cc}]+/gu, "_").trim();
+  const dot = cleaned.lastIndexOf(".");
+  const ext =
+    dot > 0 && cleaned.length - dot <= 12
+      ? cleaned.slice(dot).toLowerCase()
+      : "";
+  if (!cleaned) {
+    return { filename: `${id}${ext}`, ext };
+  }
+  if (cleaned.length <= 120) {
+    return { filename: cleaned, ext };
+  }
+  const stem = dot > 0 ? cleaned.slice(0, dot) : cleaned;
+  return { filename: `${stem.slice(0, 120 - ext.length)}${ext}`, ext };
+}
+
 export class TelegramAdapter implements Adapter {
   private client: Api;
   constructor(
@@ -64,13 +87,7 @@ export class TelegramAdapter implements Adapter {
   }
   async upload(id: string, body: Uint8Array<ArrayBuffer>, meta?: UploadMeta) {
     const caption = buildTelegramCaption(id, body.byteLength, meta);
-    const rawName = meta?.name ?? "";
-    const dot = rawName.lastIndexOf(".");
-    const ext =
-      dot > 0 && rawName.length - dot <= 12
-        ? rawName.slice(dot).toLowerCase()
-        : "";
-    const filename = `${id}${ext}`;
+    const { filename, ext } = sanitizeTelegramFilename(id, meta?.name);
     const isVideo = [".mp4", ".mov", ".m4v", ".webm"].includes(ext);
     if (isVideo) {
       const result = await this.client.sendVideo(
@@ -96,6 +113,14 @@ export class TelegramAdapter implements Adapter {
     );
     const fileID = extractTelegramFileID(result);
     if (!fileID) throw storageError();
+    if ((result as { sticker?: { file_id?: string } }).sticker && caption) {
+      await this.client
+        .sendMessage(this.config.chat_id, caption, {
+          disable_notification: true,
+          reply_parameters: { message_id: result.message_id },
+        })
+        .catch(() => {});
+    }
     return fileID;
   }
   async download(key: string) {

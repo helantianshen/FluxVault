@@ -11,11 +11,14 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"fluxvault/server-go/internal/modules/storage"
 
@@ -76,7 +79,7 @@ func buildTelegramCaption(ctx context.Context, id string, size int64) string {
 		}
 	}
 	cst := time.FixedZone("CST", 8*3600)
-	caption := fmt.Sprintf("url：%s\n创建日期：%s\n大小：%s\n文件名称：%s",
+	caption := fmt.Sprintf("公开url：%s\n创建日期：%s\n大小：%s\n文件名称：%s",
 		url,
 		created.In(cst).Format("2006-01-02 15:04:05"),
 		formatTelegramSize(size),
@@ -91,26 +94,49 @@ func buildTelegramCaption(ctx context.Context, id string, size int64) string {
 
 func telegramUploadTarget(ctx context.Context, id string) (filename string, isVideo bool) {
 	info, _ := storage.UploadInfoFromContext(ctx)
-	ext := strings.ToLower(filepath.Ext(info.Name))
-	if len(ext) > 12 || strings.ContainsAny(ext, `/\`) {
+	cleaned := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || unicode.IsControl(r) {
+			return '_'
+		}
+		return r
+	}, info.Name))
+	ext := strings.ToLower(filepath.Ext(cleaned))
+	if len(ext) > 12 {
 		ext = ""
 	}
 	switch ext {
 	case ".mp4", ".mov", ".m4v", ".webm":
 		isVideo = true
 	}
-	return id + ext, isVideo
+	if cleaned == "" {
+		return id + ext, isVideo
+	}
+	runes := []rune(cleaned)
+	if len(runes) > 120 {
+		stem := strings.TrimSuffix(cleaned, filepath.Ext(cleaned))
+		extRunes := []rune(ext)
+		stemRunes := []rune(stem)
+		keep := 120 - len(extRunes)
+		if keep < 1 {
+			keep = 1
+		}
+		if len(stemRunes) > keep {
+			cleaned = string(stemRunes[:keep]) + ext
+		}
+	}
+	return cleaned, isVideo
 }
 
-// upload 发送文件到目标 chat（图片/普通文件走无损 sendDocument 并保留扩展名以生成缩略图，视频走可流式预览的 sendVideo）
+// upload 发送文件到目标 chat（图片/普通文件走无损 sendDocument 并保留文件名，视频走可流式预览的 sendVideo）
 func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, size int64) (string, error) {
 	filename, isVideo := telegramUploadTarget(ctx, id)
+	caption := buildTelegramCaption(ctx, id, size)
 	method := "sendDocument"
 	field := "document"
 	fields := map[string]string{
 		"chat_id":              a.config.ChatID,
 		"disable_notification": "true",
-		"caption":              buildTelegramCaption(ctx, id, size),
+		"caption":              caption,
 	}
 	if isVideo {
 		method = "sendVideo"
@@ -147,7 +173,8 @@ func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, 
 	var result struct {
 		OK     bool `json:"ok"`
 		Result struct {
-			Document struct {
+			MessageID int64 `json:"message_id"`
+			Document  struct {
 				FileID string `json:"file_id"`
 			} `json:"document"`
 			Video struct {
@@ -183,7 +210,28 @@ func (a *telegramAdapter) upload(ctx context.Context, id string, body *os.File, 
 	if fileID == "" {
 		return "", storageError()
 	}
+	if result.Result.Sticker.FileID != "" && caption != "" && result.Result.MessageID > 0 {
+		a.sendCaptionReply(ctx, result.Result.MessageID, caption)
+	}
 	return fileID, nil
+}
+
+func (a *telegramAdapter) sendCaptionReply(ctx context.Context, replyTo int64, caption string) {
+	form := url.Values{
+		"chat_id":              {a.config.ChatID},
+		"text":                 {caption},
+		"disable_notification": {"true"},
+		"reply_to_message_id":  {strconv.FormatInt(replyTo, 10)},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/bot"+a.config.BotToken+"/sendMessage", strings.NewReader(form.Encode()))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := a.http.Do(req)
+	if err == nil && resp != nil {
+		resp.Body.Close()
+	}
 }
 
 // download 通过 getFile 重新取得安全相对路径，仅在服务端使用含 Token 的下载地址
