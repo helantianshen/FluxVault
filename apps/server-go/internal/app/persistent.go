@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strings"
 	"time"
 
 	"fluxvault/server-go/internal/config"
@@ -137,6 +139,7 @@ func Persistent(c config.Config) (routes server.Routes, cleanup func() error, er
 		func(ref string) bool { v, ok := os.LookupEnv(ref); return ok && v != "" },
 		providers.ValidateConfig,
 	)
+	syncEnvInstances(ctx, instanceService)
 	keyService := identity.NewService(keys)
 	handlers := server.Handlers{
 		Mode: c.Mode, UploadBytes: c.UploadBytes(), Auth: auth.NewHandler(admin),
@@ -144,4 +147,34 @@ func Persistent(c config.Config) (routes server.Routes, cleanup func() error, er
 		Instances: storage.NewHandler(instanceService), Keys: identity.NewHandler(keyService),
 	}
 	return server.NewRoutes(handlers, middleware.NewAuth(admin, keyService), c.AllowedOrigin), closeDB, nil
+}
+
+var envSecretKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+
+func syncEnvInstances(ctx context.Context, svc *storage.Service) {
+	existing, err := svc.List(ctx)
+	if err != nil {
+		return
+	}
+	seen := make(map[string]bool, len(existing))
+	for _, item := range existing {
+		seen[item.SecretRef] = true
+	}
+	for _, entry := range os.Environ() {
+		key, val, ok := strings.Cut(entry, "=")
+		if !ok || seen[key] || !envSecretKeyPattern.MatchString(key) || strings.HasPrefix(key, "FLUXVAULT_") {
+			continue
+		}
+		provider, priv, valid := providers.InferProvider(val)
+		if !valid {
+			continue
+		}
+		_, _ = svc.Create(ctx, storage.CreateInput{
+			Name:             provider + " (" + key + ")",
+			Provider:         provider,
+			SecretRef:        key,
+			PrivateSupported: priv,
+		})
+		seen[key] = true
+	}
 }

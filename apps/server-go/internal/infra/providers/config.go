@@ -219,6 +219,41 @@ func ValidateConfig(provider string, raw []byte) error {
 	}
 }
 
+// InferProvider 根据环境变量 JSON 结构推断存储 Provider 类型并校验配置
+func InferProvider(raw string) (string, bool, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return "", false, false
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(trimmed), &obj) != nil {
+		return "", false, false
+	}
+	var provider string
+	privateSupported := true
+	switch {
+	case obj["bot_token"] != nil && obj["chat_id"] != nil:
+		provider = "telegram"
+	case obj["endpoint"] != nil && obj["bucket"] != nil && obj["access_key"] != nil:
+		provider = "s3"
+	case obj["owner"] != nil && obj["repo"] != nil && obj["release_id"] != nil:
+		provider = "github"
+		privateSupported = false
+	case obj["webhook_url"] != nil || (obj["bot_token"] != nil && obj["channel_id"] != nil):
+		provider = "discord"
+	case obj["repo"] != nil && obj["token"] != nil:
+		provider = "huggingface"
+	case obj["base_url"] != nil:
+		provider = "webdav"
+	default:
+		return "", false, false
+	}
+	if ValidateConfig(provider, []byte(trimmed)) != nil {
+		return "", false, false
+	}
+	return provider, privateSupported, true
+}
+
 // resolve 解析实例引用的 Secret 或解密内联凭据，校验对应配置后绑定真实适配器及目标身份
 func (s *Store) resolve(i storage.Instance) (binding, error) {
 	if i.Validate() != nil {
