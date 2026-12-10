@@ -5,7 +5,14 @@ const credentialsSchema = z.record(z.string(), z.unknown());
 export const createInstanceSchema = z
   .strictObject({
     name,
-    provider: z.enum(["s3", "telegram", "github"]),
+    provider: z.enum([
+      "s3",
+      "telegram",
+      "github",
+      "discord",
+      "huggingface",
+      "webdav",
+    ]),
     secret_ref: z
       .string()
       .regex(/^[A-Z][A-Z0-9_]{0,63}$/)

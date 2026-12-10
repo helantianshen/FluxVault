@@ -4,7 +4,10 @@ import { MAX_UPLOAD_BYTES, REQUEST_TIMEOUT_MS, type Fetch } from "./model";
 export const storageError = () =>
   new Fault("storage_failure", "远端存储请求失败或实例配置无效");
 
-export async function readUpload(body: ReadableStream<Uint8Array>) {
+export async function readUpload(
+  body: ReadableStream<Uint8Array>,
+  limit = MAX_UPLOAD_BYTES,
+) {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -14,8 +17,8 @@ export async function readUpload(body: ReadableStream<Uint8Array>) {
       const next = await reader.read();
       if (next.done) break;
       size += next.value.byteLength;
-      if (size > MAX_UPLOAD_BYTES)
-        throw new Fault("payload_too_large", "SDK 代理上传单文件上限为 8 MiB");
+      if (size > limit)
+        throw new Fault("payload_too_large", "SDK 代理上传单文件上限为 50 MiB");
       chunks.push(next.value.slice());
     }
     const bytes = new Uint8Array(size);

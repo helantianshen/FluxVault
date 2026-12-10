@@ -45,6 +45,18 @@ type ObjectStore interface {
 	Delete(context.Context, storage.Instance, storage.Locator) error
 }
 
+// ChunkObjectStore 为支持分片上传的对象存储提供可选扩展能力
+type ChunkObjectStore interface {
+	UploadPart(context.Context, storage.Instance, string, io.Reader) (string, int64, error)
+	BuildMultiPartLocator(storage.Instance, []string, []int64) (storage.Locator, error)
+	DeleteRawKeys(context.Context, storage.Instance, []string)
+}
+
+func (s *Service) ChunkStore() (ChunkObjectStore, InstanceService, bool) {
+	cs, ok := s.objectStore.(ChunkObjectStore)
+	return cs, s.instances, ok
+}
+
 // UploadInput 承载一次文件上传的元数据和原始正文流
 type UploadInput struct {
 	Name, InstanceID, Visibility, ContentType, BaseURL string
@@ -126,6 +138,45 @@ func (s *Service) Upload(ctx context.Context, p identity.Principal, cmd UploadIn
 		return File{}, &fault.Error{Code: "metadata_failure", Message: "远端内容已写入，但元数据确认失败，请排查待完成记录", FileID: fileID}
 	}
 	return f, nil
+}
+
+// RegisterReadyFile 在分片全部落盘后原子登记 ready 文件记录
+func (s *Service) RegisterReadyFile(ctx context.Context, p identity.Principal, id, name, contentType, instanceID, visibility, folderID string, locator storage.Locator, size int64) (File, error) {
+	if !p.Has("upload") {
+		return File{}, ErrUploadScope
+	}
+	if err := ValidateName(name); err != nil {
+		return File{}, err
+	}
+	instance, err := s.instances.ForUpload(ctx, instanceID, visibility)
+	if err != nil {
+		return File{}, err
+	}
+	var folderPtr *string
+	if folderID != "" && folderID != "root" {
+		if _, err := s.GetFolder(ctx, p, folderID); err != nil {
+			return File{}, err
+		}
+		folderPtr = &folderID
+	}
+	now := time.Now().UTC()
+	f := File{
+		ID:          id,
+		Name:        name,
+		ContentType: contentType,
+		Size:        0,
+		InstanceID:  instance.ID,
+		OwnerID:     p.Owner(),
+		Visibility:  visibility,
+		State:       "pending",
+		FolderID:    folderPtr,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := s.fileRepo.CreateFile(ctx, f); err != nil {
+		return File{}, err
+	}
+	return s.fileRepo.CompleteFile(ctx, f.ID, locator, size)
 }
 
 // List 校验读取 scope 并收紧非管理员的归属筛选，再执行仓储分页查询

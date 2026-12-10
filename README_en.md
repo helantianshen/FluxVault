@@ -2,15 +2,16 @@
 
 [简体中文](README.md) · English
 
-FluxVault hosts files on Telegram, GitHub Releases, and S3-compatible storage. The React console connects to a native Go server or a TypeScript Worker. The Go server supports SQLite and Cloudflare D1. The Worker uses D1 for persistent metadata. Source development defaults to mock mode.
+FluxVault hosts files on Telegram, S3-compatible storage (including Cloudflare R2), GitHub Releases, Discord, HuggingFace Datasets, and WebDAV. The React console connects to a native Go server or a TypeScript Worker (supporting single-domain unified Static Assets hosting, automatic D1 schema initialization, and automatic chunked uploads). The Go server supports SQLite and Cloudflare D1. The Worker uses D1 for persistent metadata. Source development defaults to mock mode.
 
 ## Deployment
 
 | Deployment | Components | Metadata |
 | --- | --- | --- |
 | [Linux installer](#linux-installer) | Go API and web console, together or on separate servers | SQLite by default, or Cloudflare D1 |
+| [Docker](#docker) | Single container with Go API + Nginx serving the React console | SQLite by default, or Cloudflare D1 |
 | [Windows Server](#windows-server) | Go API executable and a static console served by IIS or another web server | SQLite or Cloudflare D1 |
-| [Cloudflare](#cloudflare) | API on Workers and console on Pages | Cloudflare D1 |
+| [Cloudflare](#cloudflare) | Single-domain Worker hosting both API and Static Assets (or split dual-domain + Pages) | Cloudflare D1 (auto-initialized on first request) |
 
 The SQLite, upload-limit, and self-hosted Telegram Bot API instructions require a version that includes those features. The `v0.1.4` release still requires D1 for the persistent Go API and caps each file at 8 MiB.
 
@@ -48,6 +49,17 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 
 To use a domain, point DNS at the server. For HTTPS, configure the site address and certificate from the global settings menu. An HTTPS console should connect to an HTTPS API. To build from a source checkout, run `bash scripts/deploy/install.sh`. [Go API and gateway configuration](docs/specs/go-deployment.md)
 
+### Docker
+
+Run the Go API and React console in a single container on port `8080` with SQLite persisted under `./data`:
+
+```bash
+# Edit FLUXVAULT_JWT_SECRET, FLUXVAULT_ADMIN_PASSWORD, and FLUXVAULT_ALLOWED_ORIGIN in docker-compose.yml
+docker compose up -d --build
+```
+
+See [Docker deployment & environment variables](docs/specs/docker-deployment_en.md) for all `FLUXVAULT_*` options.
+
 ### Windows Server
 
 1. Download and extract `fluxvault-windows-amd64.zip` from [GitHub Releases](https://github.com/helantianshen/FluxVault/releases).
@@ -56,15 +68,28 @@ To use a domain, point DNS at the server. For HTTPS, configure the site address 
 
 ### Cloudflare
 
-1. Create a D1 database and apply the project migrations.
-2. Deploy the Hono Worker with separate Admin and Public API domains. Set the console origin, bootstrap administrator password, and JWT secret.
-3. Build the React console and upload `apps/web/dist` to Pages. Configure the two Worker addresses in the console. [Full Cloudflare instructions (Chinese)](docs/specs/cloudflare-deployment.md#新环境部署)
+1. Create a D1 database and fill in the minimal `wrangler.production.local.jsonc` (`name`, `account_id`, and `d1_databases[0]`).
+2. Build the React console, run `npm --prefix apps/worker-ts run prepare:assets`, and run `wrangler deploy`.
+3. Bind **1 custom domain** in the Worker dashboard and set `RUNTIME_MODE=d1`, `ADMIN_USERNAME`, `JWT_SECRET`, and `ADMIN_PASSWORD` in Variables and Secrets. The D1 schema auto-initializes on first request; files within each provider's direct limit (up to 50 MiB on Worker) upload as a single object, and oversized or failed uploads prompt for a custom chunk size. [Full Cloudflare instructions](docs/specs/cloudflare-deployment_en.md)
+
+## Supported Storage Providers
+
+Sign in to the console and open **API Nodes -> Manage Storage Instances -> Add Instance** to save encrypted credentials directly (or reference an environment Secret):
+
+| Provider | Required Fields | Worker Direct Limit | Oversized / Fallback |
+| --- | --- | --- | --- |
+| **Telegram** | `bot_token`, `chat_id` (Go also supports self-hosted Bot API) | `20 MiB` (single object, no chunks) | Prompts for custom chunk size & streams on download |
+| **S3-compatible / Cloudflare R2** | `endpoint`, `region`, `bucket`, `access_key`, `secret_key`, optional `prefix` | `50 MiB` | Prompts for custom chunk size & streams on download |
+| **GitHub Releases** | `owner`, `repo`, `release_id`, `token` | `50 MiB` | Prompts for custom chunk size & streams on download |
+| **Discord** | `webhook_url` or `bot_token` + `channel_id` | `24 MiB` | Refreshes CDN attachment URL on download; supports custom chunks |
+| **HuggingFace Datasets** | `repo` (`owner/repo`), `token`, optional `prefix` | `35 MiB` | Supports regular & LFS commits; supports custom chunks |
+| **WebDAV** | `base_url`, `username`+`password` or `bearer_token`, optional `root_path` | `50 MiB` | Auto-creates folders via `MKCOL`; supports custom chunks |
 
 ## Telegram storage
 
 | Upload route | Requirements | Per-file limit |
 | --- | --- | --- |
-| Cloud Bot API | Bot token and the channel or group chat ID | Up to 20 MiB on the Go API and 8 MiB on the Worker |
+| Cloud Bot API | Bot token and the channel or group chat ID | Up to 20 MiB on the Go API; on the Worker, direct single-file upload up to 20 MiB (no chunks), and customizable chunked upload + streaming download beyond that (no total size cap) |
 | Self-hosted Bot API with the Go API | Run the official `telegram-bot-api --local` service on the same server with your `api_id` and `api_hash` | Configurable up to 2000 MiB in FluxVault, subject to Telegram and network limits |
 
 ### Cloud Bot API

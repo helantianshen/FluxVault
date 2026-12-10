@@ -43,7 +43,7 @@ import { FileDetails } from "./file-details";
 import { FileBadge } from "./file-presentation";
 import { FileThumbnail } from "./file-thumbnail";
 import { ProviderLabel } from "../instances/instance-presentation";
-import { UploadDialog } from "./upload-dialog";
+import { normalizeClipboardFiles, UploadDialog } from "./upload-dialog";
 import { CreateFolderDialog, EditFolderDialog } from "./folder-dialogs";
 import { RenameFileDialog, MoveFilesDialog } from "./file-action-dialogs";
 import { CreateShareDialog } from "../shares/share-dialogs";
@@ -113,6 +113,28 @@ export function FilesPage() {
   const [detailClosed, setDetailClosed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [pastedFiles, setPastedFiles] = useState<File[]>([]);
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      if (uploadOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.clipboardData?.files?.length) {
+        event.preventDefault();
+        setPastedFiles(normalizeClipboardFiles(event.clipboardData.files));
+        setUploadOpen(true);
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [uploadOpen]);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [editingFolder, setEditingFolder] = useState<MultiFolderItem | null>(
     null,
@@ -1437,6 +1459,8 @@ export function FilesPage() {
         open={uploadOpen}
         onOpenChange={setUploadOpen}
         folderId={currentFolder?.folderId ?? null}
+        pastedFiles={pastedFiles}
+        onClearPasted={() => setPastedFiles([])}
         onUploaded={() => {
           setSearch("");
           setState("");

@@ -2,6 +2,7 @@ import { imagePreview } from "../infra/images/preview";
 import { hash } from "bcryptjs";
 import { Fault } from "../fault";
 import { createD1Store } from "../infra/d1/store";
+import { ensureD1Schema } from "../infra/d1/migrate";
 import { AdminAuth } from "../modules/auth/service";
 import { Files } from "../modules/file/service";
 import { Instances } from "../modules/storage/service";
@@ -11,17 +12,22 @@ import { createSDKObjects } from "./sdk";
 import { validateProviderConfig } from "../infra/providers/config";
 import type { Bindings } from "./mock";
 
-/** 使用原生 D1 绑定与真实 Provider，只在空管理员表中写入初始化摘要 */
+/** 使用原生 D1 绑定与真实 Provider，自动初始化表结构并在空管理员表中写入初始化摘要 */
 export async function createPersistent(env: Bindings) {
+  const dualHost =
+    Boolean(env.ADMIN_HOST?.trim()) &&
+    Boolean(env.PUBLIC_HOST?.trim()) &&
+    env.ADMIN_HOST?.trim() !== env.PUBLIC_HOST?.trim();
   if (
     env.RUNTIME_MODE !== "d1" ||
     !env.DB ||
     new TextEncoder().encode(env.JWT_SECRET ?? "").length < 32 ||
     !env.ADMIN_USERNAME ||
     env.ADMIN_USERNAME.length > 120 ||
-    !env.ALLOWED_ORIGIN
+    (dualHost && !env.ALLOWED_ORIGIN?.trim())
   )
     throw new Error("invalid D1 configuration");
+  await ensureD1Schema(env.DB);
   const repo = createD1Store(env.DB);
   let auth: AdminAuth;
   try {
@@ -67,19 +73,25 @@ export async function createPersistent(env: Bindings) {
     },
     validateProviderConfig,
   );
+  const rawMiB = env.MAX_UPLOAD_MIB?.trim();
+  const parsedMiB =
+    rawMiB !== undefined && rawMiB !== "" && /^\d+$/.test(rawMiB)
+      ? Number(rawMiB)
+      : 50;
+  const maxFileBytes = parsedMiB <= 0 ? 0 : parsedMiB * 1024 * 1024;
+  const objects = createSDKObjects({ ...env }, env.JWT_SECRET, maxFileBytes);
   return {
     app: createApp({
       preview: imagePreview,
       mode: "d1",
-      files: new Files(
-        repo,
-        instances,
-        createSDKObjects({ ...env }, env.JWT_SECRET),
-      ),
+      db: env.DB,
+      objects,
+      maxFileBytes,
+      files: new Files(repo, instances, objects),
       instances,
       keys: new Keys(repo),
       auth,
-      allowedOrigin: env.ALLOWED_ORIGIN,
+      allowedOrigin: env.ALLOWED_ORIGIN?.trim() ?? "",
     }),
   };
 }

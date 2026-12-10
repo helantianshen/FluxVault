@@ -53,7 +53,7 @@ func (c Config) Validate() error {
 	if c.Mode == "sqlite" && !filepath.IsAbs(c.SQLitePath) {
 		return ErrSQLitePath
 	}
-	if c.UploadMiB < 1 || c.UploadMiB > MaxUploadMiB {
+	if c.UploadMiB < 0 || (c.UploadMiB > 0 && c.UploadMiB > MaxUploadMiB) {
 		return ErrUploadSize
 	}
 	for _, address := range []string{

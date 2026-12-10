@@ -96,6 +96,185 @@ paths:
           description: 账号已删除
         default:
           $ref: '#/components/responses/Error'
+  /admin/v1/uploads/init:
+    post:
+      operationId: adminInitChunkUpload
+      summary: 初始化分片上传会话
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - instance_id
+                - file_name
+                - content_type
+                - total_size
+                - total_chunks
+              properties:
+                instance_id:
+                  type: string
+                  format: uuid
+                file_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                content_type:
+                  type: string
+                total_size:
+                  type: integer
+                  minimum: 0
+                total_chunks:
+                  type: integer
+                  minimum: 1
+                  maximum: 10000
+                chunk_size:
+                  type: integer
+                  minimum: 1
+                visibility:
+                  type: string
+                  enum:
+                    - public
+                    - private
+                folder_id:
+                  type:
+                    - string
+                    - 'null'
+      responses:
+        '201':
+          description: 分片上传会话已创建
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - upload_id
+                  - chunk_size
+                properties:
+                  upload_id:
+                    type: string
+                  chunk_size:
+                    type: integer
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/uploads/{id}/chunks/{index}:
+    put:
+      operationId: adminUploadChunk
+      summary: 上传单个分片
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: index
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: 分片已上传
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - index
+                  - size
+                properties:
+                  index:
+                    type: integer
+                  size:
+                    type: integer
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/uploads/{id}/complete:
+    post:
+      operationId: adminCompleteChunkUpload
+      summary: 完成分片上传并生成文件记录
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: 文件已创建
+          content:
+            application/json:
+              schema:
+                $ref: ./common.schemas.yaml#/components/schemas/File
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/uploads/{id}:
+    delete:
+      operationId: adminAbortChunkUpload
+      summary: 取消分片上传
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: 分片上传已取消
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/v1/uploads/url:
+    post:
+      operationId: adminUploadFromUrl
+      summary: 通过远程 URL 拉取并上传文件
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - url
+                - instance_id
+              properties:
+                url:
+                  type: string
+                  format: uri
+                instance_id:
+                  type: string
+                  format: uuid
+                file_name:
+                  type: string
+                  maxLength: 255
+                visibility:
+                  type: string
+                  enum:
+                    - public
+                    - private
+                folder_id:
+                  type:
+                    - string
+                    - 'null'
+      responses:
+        '201':
+          description: 文件已创建
+          content:
+            application/json:
+              schema:
+                $ref: ./common.schemas.yaml#/components/schemas/File
+        default:
+          $ref: '#/components/responses/Error'
   /admin/v1/files:
     get:
       operationId: adminListFiles

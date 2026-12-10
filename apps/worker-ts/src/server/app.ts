@@ -35,16 +35,21 @@ export function createApp(s: Services) {
     c.header("Cache-Control", "no-store");
     await next();
   });
-  app.use(
-    "*",
-    cors({
-      origin: s.allowedOrigin,
-      allowHeaders: ["Authorization", "Content-Type"],
-      allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-      exposeHeaders: ["X-Request-ID"],
-    }),
-  );
+  if (s.allowedOrigin) {
+    app.use(
+      "*",
+      cors({
+        origin: s.allowedOrigin,
+        allowHeaders: ["Authorization", "Content-Type"],
+        allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        exposeHeaders: ["X-Request-ID"],
+      }),
+    );
+  }
   app.onError((error, c) => {
+    if (!(error instanceof Fault) && !(error instanceof ZodError)) {
+      console.error("Unhandled error:", error);
+    }
     const fault =
       error instanceof Fault
         ? error

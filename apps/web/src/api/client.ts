@@ -66,6 +66,7 @@ export class ApiClient {
     body: Blob,
     contentType: string,
     onProgress?: (loaded: number, total: number) => void,
+    method: "POST" | "PUT" = "POST",
   ): Promise<T> {
     if (!this.baseURL) {
       return Promise.reject(
@@ -74,7 +75,7 @@ export class ApiClient {
     }
     return new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", `${this.baseURL}/admin/v1${path}`);
+      xhr.open(method, `${this.baseURL}/admin/v1${path}`);
       if (this.token) {
         xhr.setRequestHeader("Authorization", `Bearer ${this.token}`);
       }

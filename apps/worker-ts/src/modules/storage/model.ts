@@ -1,4 +1,5 @@
-export type Provider = "s3" | "telegram" | "github";
+export type Provider =
+  "s3" | "telegram" | "github" | "discord" | "huggingface" | "webdav";
 export interface Instance {
   id: string;
   name: string;

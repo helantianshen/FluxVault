@@ -2,17 +2,29 @@ import type { ObjectStore, UploadMeta } from "../../modules/storage/repo";
 import type { Instance, Locator } from "../../modules/storage/model";
 import { Fault } from "../../fault";
 import {
+  discordConfig,
   githubConfig,
+  huggingfaceConfig,
   objectID,
   remoteLocator,
   s3Config,
   telegramConfig,
+  webdavConfig,
 } from "./config";
 import type { Binding, Fetch, SecretResolver } from "./model";
+import { MAX_UPLOAD_BYTES } from "./model";
 import { S3Adapter } from "./s3";
 import { GitHubAdapter } from "./github";
 import { TelegramAdapter } from "./telegram";
+import { DiscordAdapter } from "./discord";
+import { HuggingFaceAdapter } from "./huggingface";
+import { WebDavAdapter } from "./webdav";
 import { readUpload, safeBody, storageError, timedFetch } from "./stream";
+
+export interface PartRef {
+  key: string;
+  size: number;
+}
 
 export class ProviderObjects implements ObjectStore {
   private fetcher: Fetch;
@@ -20,10 +32,11 @@ export class ProviderObjects implements ObjectStore {
     private secrets: SecretResolver,
     fetcher: Fetch = globalThis.fetch,
     private decrypt?: (encoded: string) => Promise<string>,
+    private maxUploadBytes: number = MAX_UPLOAD_BYTES,
   ) {
     this.fetcher = timedFetch(fetcher);
   }
-  private async resolve(instance: Instance): Promise<Binding> {
+  async resolve(instance: Instance): Promise<Binding> {
     if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(instance.secretRef))
       throw storageError();
     const raw =
@@ -54,13 +67,36 @@ export class ProviderObjects implements ObjectStore {
           target: `${config.bot_token.split(":")[0]}/${config.chat_id}`,
         };
       }
+      case "discord": {
+        const config = discordConfig.parse(value);
+        return {
+          adapter: new DiscordAdapter(config, this.fetcher),
+          target: config.channel_id
+            ? `bot/${config.channel_id}`
+            : `wh/${config.webhook_url!.slice(-16)}`,
+        };
+      }
+      case "huggingface": {
+        const config = huggingfaceConfig.parse(value);
+        return {
+          adapter: new HuggingFaceAdapter(config, this.fetcher),
+          target: `${config.repo}/${config.prefix}`,
+        };
+      }
+      case "webdav": {
+        const config = webdavConfig.parse(value);
+        return {
+          adapter: new WebDavAdapter(config, this.fetcher),
+          target: `${config.base_url}/${config.root_path}`,
+        };
+      }
       default:
         throw storageError();
     }
   }
   private async locate(instance: Instance, locator: Locator) {
     const binding = await this.resolve(instance);
-    if (locator.objectKey.length > 16384) throw storageError();
+    if (locator.objectKey.length > 131072) throw storageError();
     const remote = remoteLocator.parse(JSON.parse(locator.objectKey));
     if (
       remote.provider !== instance.provider ||
@@ -68,7 +104,7 @@ export class ProviderObjects implements ObjectStore {
       remote.target !== binding.target
     )
       throw storageError();
-    return { ...binding, key: remote.key };
+    return { ...binding, remote };
   }
   async upload(
     instance: Instance,
@@ -79,7 +115,11 @@ export class ProviderObjects implements ObjectStore {
     try {
       objectID.parse(id);
       const { adapter, target } = await this.resolve(instance);
-      const bytes = await readUpload(body);
+      const limit =
+        this.maxUploadBytes <= 0
+          ? Number.MAX_SAFE_INTEGER
+          : this.maxUploadBytes;
+      const bytes = await readUpload(body, limit);
       const key = await adapter.upload(id, bytes, meta);
       if (!key) throw storageError();
       return {
@@ -101,10 +141,87 @@ export class ProviderObjects implements ObjectStore {
       throw storageError();
     }
   }
+  async uploadPart(
+    instance: Instance,
+    partId: string,
+    bytes: Uint8Array<ArrayBuffer>,
+    meta?: UploadMeta,
+  ): Promise<{ key: string; size: number }> {
+    try {
+      objectID.parse(partId);
+      const { adapter } = await this.resolve(instance);
+      const key = await adapter.upload(partId, bytes, meta);
+      if (!key) throw storageError();
+      return { key, size: bytes.byteLength };
+    } catch {
+      throw storageError();
+    }
+  }
+  async buildMultiPartLocator(
+    instance: Instance,
+    parts: PartRef[],
+  ): Promise<Locator> {
+    const { target } = await this.resolve(instance);
+    return {
+      objectKey: JSON.stringify({
+        v: 2,
+        provider: instance.provider,
+        instance: instance.id,
+        target,
+        parts,
+      }),
+    };
+  }
+  async deleteRawKeys(instance: Instance, keys: string[]) {
+    if (instance.provider === "telegram") return;
+    try {
+      const { adapter } = await this.resolve(instance);
+      for (const key of keys) {
+        await adapter.delete(key).catch(() => {});
+      }
+    } catch {
+      // ignore cleanup failures on abort
+    }
+  }
   async download(instance: Instance, locator: Locator) {
     try {
-      const { adapter, key } = await this.locate(instance, locator);
-      return safeBody(await adapter.download(key));
+      const { adapter, remote } = await this.locate(instance, locator);
+      if (remote.v === 1) {
+        return safeBody(await adapter.download(remote.key));
+      }
+      const parts = remote.parts;
+      let index = 0;
+      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      return new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          while (true) {
+            if (!reader) {
+              if (index >= parts.length) {
+                controller.close();
+                return;
+              }
+              const stream = await adapter.download(parts[index]!.key);
+              reader = stream.getReader();
+            }
+            const { done, value } = await reader.read();
+            if (done) {
+              reader.releaseLock();
+              reader = null;
+              index++;
+              continue;
+            }
+            if (value) {
+              controller.enqueue(value);
+              return;
+            }
+          }
+        },
+        async cancel() {
+          if (reader) {
+            await reader.cancel().catch(() => {});
+          }
+        },
+      });
     } catch {
       throw storageError();
     }
@@ -112,8 +229,14 @@ export class ProviderObjects implements ObjectStore {
   async delete(instance: Instance, locator: Locator) {
     if (instance.provider === "telegram") return;
     try {
-      const { adapter, key } = await this.locate(instance, locator);
-      await adapter.delete(key);
+      const { adapter, remote } = await this.locate(instance, locator);
+      if (remote.v === 1) {
+        await adapter.delete(remote.key);
+        return;
+      }
+      for (const part of remote.parts) {
+        await adapter.delete(part.key);
+      }
     } catch {
       throw storageError();
     }

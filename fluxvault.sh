@@ -313,7 +313,7 @@ def render_nginx(state, api):
             f"    server_name {'_' if port_only else host};",
             "    access_log /var/log/nginx/fluxvault-access.log;",
             "    error_log /var/log/nginx/fluxvault-error.log;",
-            f"    client_max_body_size {upload_mib}m;",
+            f"    client_max_body_size {'0' if upload_mib == 0 else f'{upload_mib}m'};",
         ]
         if tls:
             pair = state.get("certificates", {}).get(host)
@@ -639,7 +639,7 @@ def fresh_api(state):
                 break
             print("D1 API Token 不能为空。", file=sys.stderr)
         database = {"mode": "d1", "d1": {"account_id": account, "database_id": database_id, "api_token": token}}
-    upload_mib = ask_valid("单文件上传上限（MiB）", upload_size, str(DEFAULT_UPLOAD_MIB))
+    upload_mib = ask_valid("单文件上传上限（MiB，0 为不限）", upload_size, str(DEFAULT_UPLOAD_MIB))
     needs_password = choice == "1" and not Path(SQLITE_PATH).is_file()
     label = "初始管理员密码" if needs_password else "初始管理员密码（已有管理员时可留空）"
     password = ask_admin_password(label, optional=not needs_password)
@@ -714,8 +714,8 @@ def d1_database(value):
 def upload_size(value):
     if isinstance(value, str) and re.fullmatch(r"[0-9]{1,4}", value):
         value = int(value)
-    if type(value) is not int or not 1 <= value <= MAX_UPLOAD_MIB:
-        raise ValueError(f"上传上限须为 1 至 {MAX_UPLOAD_MIB} MiB 的整数。")
+    if type(value) is not int or not 0 <= value <= MAX_UPLOAD_MIB:
+        raise ValueError(f"上传上限须为 0 至 {MAX_UPLOAD_MIB} MiB 的整数（0 为不限）。")
     return value
 
 
@@ -924,7 +924,7 @@ def summary(state):
         lines.extend([
             f"API {versions.get('api', '本地构建')} · {'运行中' if active(SERVICE) else '已停止'}",
             f"数据库：{'SQLite' if api['mode'] == 'sqlite' else 'Cloudflare D1'}",
-            f"单文件上传上限：{api_upload_mib(api)} MiB",
+            f"单文件上传上限：{'不限' if api_upload_mib(api) == 0 else f'{api_upload_mib(api)} MiB'}",
         ])
     if state.get("panel"):
         lines.append(f"面板地址：{display_origin(state, state['panel'])}")
@@ -1411,11 +1411,12 @@ def manage(args, state):
         if not state.get("api"):
             raise RuntimeError("API 尚未安装。")
         current = api_upload_mib(api)
-        value = (ask_valid("单文件上传上限（MiB）", upload_size, str(current))
+        value = (ask_valid("单文件上传上限（MiB，0 为不限）", upload_size, str(current))
                  if args.mib is None else args.mib)
         api["max_upload_mib"] = value
         apply(state, api, providers, restart=True)
-        print(f"单文件上传上限已设置为 {value} MiB。云端 Telegram 实例仍最多 20 MiB。")
+        limit_text = "不限（0 MiB）" if value == 0 else f"{value} MiB"
+        print(f"单文件上传上限已设置为 {limit_text}。云端 Telegram 实例仍最多 20 MiB。")
     elif action == "site":
         if state.get("standalone"):
             raise ValueError("独立部署请通过外部反向代理配置 HTTPS。")

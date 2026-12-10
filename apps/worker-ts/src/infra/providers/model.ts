@@ -1,4 +1,4 @@
-export const MAX_UPLOAD_BYTES = 8 << 20;
+export const MAX_UPLOAD_BYTES = 50 << 20;
 export const REQUEST_TIMEOUT_MS = 120_000;
 export type SecretResolver = (name: string) => string | undefined;
 export type Fetch = typeof globalThis.fetch;
@@ -21,6 +21,23 @@ export interface GitHubConfig {
 export interface TelegramConfig {
   bot_token: string;
   chat_id: string;
+}
+export interface DiscordConfig {
+  webhook_url?: string;
+  bot_token?: string;
+  channel_id?: string;
+}
+export interface HuggingFaceConfig {
+  token: string;
+  repo: string;
+  prefix: string;
+}
+export interface WebDavConfig {
+  base_url: string;
+  username?: string;
+  password?: string;
+  bearer_token?: string;
+  root_path: string;
 }
 import type { UploadMeta } from "../../modules/storage/repo";
 

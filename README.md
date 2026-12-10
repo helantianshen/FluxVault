@@ -2,15 +2,16 @@
 
 简体中文 · [English](README_en.md)
 
-FluxVault 支持将文件存放在 Telegram、GitHub Releases 和 S3 兼容存储中。React 管理台可连接 Go Native 或 TypeScript/Hono Worker。Go API 支持本地 SQLite 和 Cloudflare D1，Worker 的持久化模式使用 Cloudflare D1。源码开发默认使用 mock。
+FluxVault 支持将文件存放在 Telegram、S3 兼容存储（含 Cloudflare R2）、GitHub Releases、Discord、HuggingFace Datasets 和 WebDAV 中。React 管理台可连接 Go Native 或 TypeScript/Hono Worker（支持单域名一体化 Static Assets 部署、D1 自动建表及自动分片上传）。Go API 支持本地 SQLite 和 Cloudflare D1，Worker 的持久化模式使用 Cloudflare D1。源码开发默认使用 mock。
 
 ## 部署方式
 
 | 部署方式 | 安装内容 | 元数据库 |
 | --- | --- | --- |
 | [Linux 一键安装](#linux-一键安装) | Go API 和面板可同机或分开安装 | SQLite（默认）或 Cloudflare D1 |
+| [Docker 部署](#docker-部署) | 单容器内置 Go API + Nginx 托管前端面板 | SQLite（默认）或 Cloudflare D1 |
 | [Windows Server](#windows-server) | 运行 Go API 的 EXE，面板由 IIS 等静态服务器托管 | SQLite 或 Cloudflare D1 |
-| [Cloudflare](#cloudflare) | Workers 运行 API，Pages 托管面板 | Cloudflare D1 |
+| [Cloudflare](#cloudflare) | Workers 单域一体化托管 API 与前端静态资源（也支持双域/Pages 分离） | Cloudflare D1（首次访问自动建表） |
 
 下面的 SQLite、上传大小菜单和自托管 Telegram Bot API 配置适用于包含这些功能的版本。使用 `v0.1.4` 发行包时，Go API 仍需 D1，单文件上限为 8 MiB。
 
@@ -48,6 +49,17 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 
 配置域名时先把 DNS 指向服务器。开启 HTTPS 时，从全局菜单「修改设置」填写站点地址和证书。使用 HTTPS 面板时，API 也应提供 HTTPS。源码检出目录可运行 `bash scripts/deploy/install.sh` 构建安装。 [Go API 与网关说明](docs/specs/go-deployment.md)
 
+### Docker 部署
+
+使用单容器一键启动 Go API + React 管理台（同源 `8080` 端口，数据库持久化至 `./data`）：
+
+```bash
+# 编辑 docker-compose.yml 中的 FLUXVAULT_JWT_SECRET、FLUXVAULT_ADMIN_PASSWORD 与 FLUXVAULT_ALLOWED_ORIGIN
+docker compose up -d --build
+```
+
+完整环境变量说明与 D1 模式配置见 [Docker 部署文档](docs/specs/docker-deployment.md)。
+
 ### Windows Server
 
 1. 从 [GitHub Releases](https://github.com/helantianshen/FluxVault/releases) 下载并解压 `fluxvault-windows-amd64.zip`。
@@ -56,15 +68,28 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/helantianshen/
 
 ### Cloudflare
 
-1. 创建 D1 数据库并应用项目迁移。
-2. 部署 Hono Worker，为管理 API 和公开 API 分别绑定域名，设置面板来源、管理员初始化密码及 JWT Secret。
-3. 构建 React 面板并将 `apps/web/dist` 上传到 Pages。面板的 API 连接填写两个 Worker 地址。 [Cloudflare 完整部署步骤](docs/specs/cloudflare-deployment.md#新环境部署)
+1. 在 Cloudflare 后台创建 D1 数据库，并配置最小 `wrangler.production.local.jsonc`（仅需 `name`、`account_id` 与 `d1_databases[0]`）。
+2. 构建前端并通过 `npm --prefix apps/worker-ts run prepare:assets` 打包为 Worker Static Assets，执行 `wrangler deploy` 部署。
+3. 在 Cloudflare Worker 后台绑定 **1 个自定义域名**，并在「变量和机密」设置 `RUNTIME_MODE=d1`、`ADMIN_USERNAME`、`JWT_SECRET`、`ADMIN_PASSWORD`；首次访问自动初始化 D1 表结构，各存储后端直传上限内优先整块单文件上传（Worker 最高 50 MiB），超限或失败时可提示自定义分片大小上传。 [Cloudflare 完整部署步骤](docs/specs/cloudflare-deployment.md#新环境部署推荐单域名一体化)
+
+## 支持的存储后端
+
+登录管理台后在 **「API 节点 → 管理存储实例 → 添加实例」** 直接填写凭据（加密存库），也可引用环境变量 Secret：
+
+| 存储后端 | 所需配置项 | Worker 单文件直传上限 | 超限 / 失败处理 |
+| --- | --- | --- | --- |
+| **Telegram** | `bot_token`、`chat_id`（Go 版可选自托管 Bot API） | `20 MiB`（≤ 20 MiB 整块直传，不产生分片） | 弹窗提示并可自定义单片大小分片上传、流式拼接下载 |
+| **S3 兼容 / Cloudflare R2** | `endpoint`、`region`、`bucket`、`access_key`、`secret_key`、可选 `prefix` | `50 MiB` | 支持自定义分片大小分片上传与流式下载 |
+| **GitHub Releases** | `owner`、`repo`、`release_id`、`token` | `50 MiB` | 支持自定义分片大小分片上传与流式下载 |
+| **Discord** | `webhook_url` 或 `bot_token` + `channel_id` | `24 MiB` | 下载自动刷新附件 CDN 链接；超限可自定义分片上传 |
+| **HuggingFace Datasets** | `repo`（`owner/repo`）、`token`、可选 `prefix` | `35 MiB` | 支持普通提交与 LFS 上传；超限可自定义分片上传 |
+| **WebDAV** | `base_url`、`username`+`password` 或 `bearer_token`、可选 `root_path` | `50 MiB` | 自动 `MKCOL` 建目录；超限可自定义分片上传 |
 
 ## Telegram 存储
 
 | 上传方式 | 需要准备 | 单文件上限 |
 | --- | --- | --- |
-| 云端 Bot API | Bot Token、频道或群组的 Chat ID | Go API 最高 20 MiB；Worker 最高 8 MiB |
+| 云端 Bot API | Bot Token、频道或群组的 Chat ID | Go API 最高 20 MiB；Worker ≤ 20 MiB 整块直传不产生分片，超限或失败时可自定义分片大小分片上传并流式拼接下载（不限总大小） |
 | 自托管 Bot API（Go API） | 同一台服务器运行官方 `telegram-bot-api --local`，并准备 `api_id`、`api_hash` | FluxVault 可配置至 2000 MiB，实际受 Telegram 和网络限制 |
 
 ### 云端 Bot API

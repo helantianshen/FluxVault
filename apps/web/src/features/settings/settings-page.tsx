@@ -76,10 +76,14 @@ export function SettingsPage() {
             <div>
               <dt>文件上传上限</dt>
               <dd>
-                {formatBytes(query.data.max_file_bytes)} / 文件
+                {query.data.max_file_bytes === 0
+                  ? "不限直传（失败可改用分片）"
+                  : `${formatBytes(query.data.max_file_bytes)} 直传（超限或失败可分片）`}
                 <small>
                   {query.data.max_total_bytes === null
-                    ? "具体存储实例可能有更低的单文件上限"
+                    ? query.data.max_file_bytes === 0
+                      ? "已开启不限直传大小；若单次直传报错，可自定义单片大小（单位 MiB）分片上传"
+                      : `当前单次直传上限 ${formatBytes(query.data.max_file_bytes)}；超限或失败时可自定义分片大小（单位 MiB）上传`
                     : `对象存储总量 ${formatBytes(query.data.max_total_bytes)}，不代表真实 Provider 限制`}
                 </small>
               </dd>

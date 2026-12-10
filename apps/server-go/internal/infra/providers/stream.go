@@ -23,15 +23,19 @@ func spool(ctx context.Context, body io.Reader, maxBytes int64) (*os.File, int64
 		_ = os.Remove(f.Name())
 	}
 	// 临时文件由调用方在成功路径清理，此处负责全部失败路径
-	size, err := io.Copy(f, io.LimitReader(&contextReader{
+	var reader io.Reader = &contextReader{
 		ctx:    ctx,
 		reader: body,
-	}, maxBytes+1))
+	}
+	if maxBytes > 0 {
+		reader = io.LimitReader(reader, maxBytes+1)
+	}
+	size, err := io.Copy(f, reader)
 	if err != nil || ctx.Err() != nil {
 		cleanup()
 		return nil, 0, nil, storageError()
 	}
-	if size > maxBytes {
+	if maxBytes > 0 && size > maxBytes {
 		cleanup()
 		return nil, 0, nil, uploadTooLarge(maxBytes)
 	}

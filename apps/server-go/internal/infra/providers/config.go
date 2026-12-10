@@ -43,6 +43,29 @@ type TelegramConfig struct {
 	FilesRoot string `json:"files_root,omitempty"`
 }
 
+// DiscordConfig 定义 Discord Webhook 或 Bot + 频道
+type DiscordConfig struct {
+	WebhookURL string `json:"webhook_url,omitempty"`
+	BotToken   string `json:"bot_token,omitempty"`
+	ChannelID  string `json:"channel_id,omitempty"`
+}
+
+// HuggingFaceConfig 定义 HuggingFace Datasets 仓库与令牌
+type HuggingFaceConfig struct {
+	Token  string `json:"token"`
+	Repo   string `json:"repo"`
+	Prefix string `json:"prefix,omitempty"`
+}
+
+// WebDavConfig 定义 WebDAV 服务地址与鉴权
+type WebDavConfig struct {
+	BaseURL     string `json:"base_url"`
+	Username    string `json:"username,omitempty"`
+	Password    string `json:"password,omitempty"`
+	BearerToken string `json:"bearer_token,omitempty"`
+	RootPath    string `json:"root_path,omitempty"`
+}
+
 var objectIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 var repositoryPartPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 var botTokenPattern = regexp.MustCompile(`^[1-9][0-9]*:[A-Za-z0-9_-]+$`)
@@ -96,6 +119,49 @@ func (c TelegramConfig) Validate() error {
 	return nil
 }
 
+var discordChannelPattern = regexp.MustCompile(`^[1-9][0-9]*$`)
+var hfRepoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+
+func (c DiscordConfig) Validate() error {
+	hasWH := strings.TrimSpace(c.WebhookURL) != ""
+	hasBot := strings.TrimSpace(c.BotToken) != "" && discordChannelPattern.MatchString(c.ChannelID)
+	if !hasWH && !hasBot {
+		return storageError()
+	}
+	if hasWH {
+		u, err := url.Parse(c.WebhookURL)
+		if err != nil || u.Scheme != "https" || (u.Hostname() != "discord.com" && u.Hostname() != "discordapp.com") {
+			return storageError()
+		}
+	}
+	return nil
+}
+
+func normalizeHFRepo(repo string) string {
+	r := strings.TrimSpace(repo)
+	r = strings.TrimPrefix(r, "https://huggingface.co/datasets/")
+	r = strings.TrimPrefix(r, "http://huggingface.co/datasets/")
+	return strings.TrimRight(r, "/")
+}
+
+func (c HuggingFaceConfig) Validate() error {
+	if strings.TrimSpace(c.Token) == "" || !hfRepoPattern.MatchString(normalizeHFRepo(c.Repo)) || !prefixPattern.MatchString(c.Prefix) {
+		return storageError()
+	}
+	return nil
+}
+
+func (c WebDavConfig) Validate() error {
+	u, err := url.Parse(c.BaseURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || !prefixPattern.MatchString(c.RootPath) {
+		return storageError()
+	}
+	if strings.TrimSpace(c.BearerToken) == "" && c.Username == "" && c.Password == "" {
+		return storageError()
+	}
+	return nil
+}
+
 // decodeConfig 拒绝超过 16 KiB、未知字段或多个 JSON 值的配置内容
 func decodeConfig(raw string, out any) error {
 	if len(raw) == 0 || len(raw) > 16384 {
@@ -126,6 +192,24 @@ func ValidateConfig(provider string, raw []byte) error {
 		return c.Validate()
 	case "telegram":
 		var c TelegramConfig
+		if decodeConfig(string(raw), &c) != nil {
+			return storageError()
+		}
+		return c.Validate()
+	case "discord":
+		var c DiscordConfig
+		if decodeConfig(string(raw), &c) != nil {
+			return storageError()
+		}
+		return c.Validate()
+	case "huggingface":
+		var c HuggingFaceConfig
+		if decodeConfig(string(raw), &c) != nil {
+			return storageError()
+		}
+		return c.Validate()
+	case "webdav":
+		var c WebDavConfig
 		if decodeConfig(string(raw), &c) != nil {
 			return storageError()
 		}
@@ -186,9 +270,39 @@ func (s *Store) resolve(i storage.Instance) (binding, error) {
 		a, err := newTelegram(c, s.http)
 		limit := s.maxBytes
 		if c.APIURL == "" {
-			limit = min(limit, telegramCloudMaxBytes)
+			if limit <= 0 || limit > telegramCloudMaxBytes {
+				limit = telegramCloudMaxBytes
+			}
 		}
 		return binding{adapter: a, target: botID + "/" + c.ChatID, maxBytes: limit}, err
+	case "discord":
+		var c DiscordConfig
+		if decodeConfig(raw, &c) != nil || c.Validate() != nil {
+			return binding{}, storageError()
+		}
+		target := "wh"
+		if c.ChannelID != "" {
+			target = "bot/" + c.ChannelID
+		} else if len(c.WebhookURL) >= 16 {
+			target = "wh/" + c.WebhookURL[len(c.WebhookURL)-16:]
+		}
+		return binding{adapter: newDiscord(c, s.http), target: target, maxBytes: s.maxBytes}, nil
+	case "huggingface":
+		var c HuggingFaceConfig
+		if decodeConfig(raw, &c) != nil || c.Validate() != nil {
+			return binding{}, storageError()
+		}
+		c.Repo = normalizeHFRepo(c.Repo)
+		c.Prefix = strings.Trim(c.Prefix, "/")
+		return binding{adapter: newHuggingFace(c, s.http), target: c.Repo + "/" + c.Prefix, maxBytes: s.maxBytes}, nil
+	case "webdav":
+		var c WebDavConfig
+		if decodeConfig(raw, &c) != nil || c.Validate() != nil {
+			return binding{}, storageError()
+		}
+		c.BaseURL = strings.TrimRight(c.BaseURL, "/")
+		c.RootPath = strings.Trim(c.RootPath, "/")
+		return binding{adapter: newWebDav(c, s.http), target: c.BaseURL + "/" + c.RootPath, maxBytes: s.maxBytes}, nil
 	default:
 		return binding{}, storageError()
 	}

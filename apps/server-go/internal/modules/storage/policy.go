@@ -13,7 +13,7 @@ var secretPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 // Validate 校验实例名称、Provider 取值及环境 Secret 引用格式
 func (i Instance) Validate() error {
 	nameInvalid := strings.TrimSpace(i.Name) == "" || len(i.Name) > 120
-	providerInvalid := !slices.Contains([]string{"s3", "telegram", "github"}, i.Provider)
+	providerInvalid := !slices.Contains([]string{"s3", "telegram", "github", "discord", "huggingface", "webdav"}, i.Provider)
 	secretRefInvalid := !secretPattern.MatchString(i.SecretRef)
 	if nameInvalid || providerInvalid || secretRefInvalid {
 		return ErrInstanceConfig

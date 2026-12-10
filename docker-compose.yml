@@ -1,0 +1,31 @@
+services:
+  fluxvault:
+    build: .
+    container_name: fluxvault
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      # 必填：运行模式（sqlite 或 d1）
+      FLUXVAULT_MODE: sqlite
+      # 必填：JWT 签名与凭据加密主密钥（至少 32 位随机字符）
+      FLUXVAULT_JWT_SECRET: "please-replace-with-at-least-32-random-characters"
+      # 首次初始化管理员用户名与密码（12-72 位）
+      FLUXVAULT_ADMIN_USERNAME: admin
+      FLUXVAULT_ADMIN_PASSWORD: "please-replace-password-123"
+      # 浏览器访问面板的完整来源（带协议与端口，末尾不加 /）
+      FLUXVAULT_ALLOWED_ORIGIN: "http://localhost:8080"
+      # 单文件上传上限（MiB，默认 20，自托管 Bot API / S3 可调大）
+      FLUXVAULT_UPLOAD_MIB: "20"
+      # SQLite 数据库路径（容器内固定持久化到 /data）
+      FLUXVAULT_SQLITE_PATH: "/data/fluxvault.db"
+      # 可选：节点配对 Key
+      # FLUXVAULT_NODE_KEY: ""
+      # 可选：D1 模式时填写
+      # FLUXVAULT_D1_ACCOUNT_ID: ""
+      # FLUXVAULT_D1_DATABASE_ID: ""
+      # CLOUDFLARE_API_TOKEN: ""
+      # 可选：直接通过环境变量注入存储 Secret（也可在网页后台直接填写加密入库）
+      # TG_ARCHIVE: '{"bot_token":"123456:AAH...","chat_id":"-1001234567890"}'

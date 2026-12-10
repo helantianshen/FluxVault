@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fluxvault/server-go/internal/fault"
@@ -27,11 +28,18 @@ type Handler struct {
 	cache   *bodyCache
 	images  *bodyCache
 	resize  chan struct{}
+	mu      sync.Mutex
+	uploads map[string]*chunkSession
 }
 
 // NewHandler 注入文件服务，publicCache 仅在持久化组装中启用公开正文缓存
 func NewHandler(service *Service, publicCache bool) *Handler {
-	h := &Handler{service: service, images: newBodyCache(), resize: make(chan struct{}, 2)}
+	h := &Handler{
+		service: service,
+		images:  newBodyCache(),
+		resize:  make(chan struct{}, 2),
+		uploads: make(map[string]*chunkSession),
+	}
 	if publicCache {
 		h.cache = newBodyCache()
 	}

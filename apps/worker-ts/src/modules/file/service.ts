@@ -106,6 +106,51 @@ export class Files {
       );
     }
   }
+  /** 分片上传全部写入远端后，原子登记 ready 文件记录 */
+  async registerReadyFile(
+    p: Principal,
+    input: {
+      id: string;
+      name: string;
+      contentType: string;
+      instanceID: string;
+      visibility: "public" | "private";
+      folderID?: string | null;
+      locator: { objectKey: string };
+      size: number;
+    },
+  ) {
+    if (!hasScope(p, "upload"))
+      throw new Fault("forbidden", "需要 upload 权限");
+    validateName(input.name);
+    const instance = await this.instances.getForUpload(
+      input.instanceID,
+      input.visibility,
+    );
+    const folderID =
+      input.folderID && input.folderID !== "root" ? input.folderID : null;
+    if (folderID) {
+      await this.getFolder(p, folderID);
+    }
+    const now = new Date().toISOString();
+    const file: VaultFile = {
+      id: input.id,
+      name: input.name,
+      contentType: input.contentType,
+      size: 0,
+      instanceID: instance.id,
+      ownerID: owner(p),
+      visibility: input.visibility,
+      state: "pending",
+      locator: null,
+      lastError: "",
+      folderID,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.fileRepo.createFile(file);
+    return this.fileRepo.completeFile(file.id, input.locator, input.size);
+  }
   /** 按读取权限收紧文件归属条件，再执行分页查询 */
   async list(p: Principal, filter: FileFilter) {
     if (!hasScope(p, "read")) throw new Fault("forbidden", "需要 read 权限");

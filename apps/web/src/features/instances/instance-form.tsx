@@ -9,7 +9,8 @@ import type { Instance } from "../../api/types";
 import { useAuth } from "../auth/auth";
 import { errorMessage } from "../../lib/utils";
 
-type Provider = "s3" | "telegram" | "github";
+type Provider =
+  "s3" | "telegram" | "github" | "discord" | "huggingface" | "webdav";
 
 export function InstanceForm({
   open,
@@ -59,6 +60,23 @@ export function InstanceForm({
   const [ghReleaseId, setGhReleaseId] = useState("");
   const [ghToken, setGhToken] = useState("");
 
+  // Discord fields
+  const [dcWebhook, setDcWebhook] = useState("");
+  const [dcBotToken, setDcBotToken] = useState("");
+  const [dcChannelId, setDcChannelId] = useState("");
+
+  // HuggingFace fields
+  const [hfToken, setHfToken] = useState("");
+  const [hfRepo, setHfRepo] = useState("");
+  const [hfPrefix, setHfPrefix] = useState("");
+
+  // WebDAV fields
+  const [davUrl, setDavUrl] = useState("");
+  const [davUser, setDavUser] = useState("");
+  const [davPass, setDavPass] = useState("");
+  const [davToken, setDavToken] = useState("");
+  const [davRoot, setDavRoot] = useState("");
+
   const [error, setError] = useState("");
 
   function resetAll() {
@@ -81,6 +99,17 @@ export function InstanceForm({
     setGhRepo("");
     setGhReleaseId("");
     setGhToken("");
+    setDcWebhook("");
+    setDcBotToken("");
+    setDcChannelId("");
+    setHfToken("");
+    setHfRepo("");
+    setHfPrefix("");
+    setDavUrl("");
+    setDavUser("");
+    setDavPass("");
+    setDavToken("");
+    setDavRoot("");
     setError("");
   }
 
@@ -117,6 +146,46 @@ export function InstanceForm({
       if (s3Prefix.trim()) result.prefix = s3Prefix.trim();
       return result;
     }
+    if (activeProvider === "discord") {
+      const webhook_url = dcWebhook.trim();
+      const bot_token = dcBotToken.trim();
+      const channel_id = dcChannelId.trim();
+      if (!webhook_url && (!bot_token || !channel_id)) {
+        throw new Error("请填写 Discord Webhook URL 或 Bot Token + Channel ID");
+      }
+      const result: Record<string, unknown> = {};
+      if (webhook_url) result.webhook_url = webhook_url;
+      if (bot_token) result.bot_token = bot_token;
+      if (channel_id) result.channel_id = channel_id;
+      return result;
+    }
+    if (activeProvider === "huggingface") {
+      const token = hfToken.trim();
+      const repo = hfRepo.trim();
+      if (!token || !repo) {
+        throw new Error(
+          "请填写 HuggingFace Token 和 Datasets 仓库（owner/repo）",
+        );
+      }
+      const result: Record<string, unknown> = { token, repo };
+      if (hfPrefix.trim()) result.prefix = hfPrefix.trim();
+      return result;
+    }
+    if (activeProvider === "webdav") {
+      const base_url = davUrl.trim();
+      const bearer_token = davToken.trim();
+      const username = davUser.trim();
+      const password = davPass;
+      if (!base_url || (!bearer_token && !username && !password)) {
+        throw new Error("请填写 WebDAV 地址及 Bearer Token 或用户名密码");
+      }
+      const result: Record<string, unknown> = { base_url };
+      if (bearer_token) result.bearer_token = bearer_token;
+      if (username) result.username = username;
+      if (password) result.password = password;
+      if (davRoot.trim()) result.root_path = davRoot.trim();
+      return result;
+    }
     const owner = ghOwner.trim();
     const repo = ghRepo.trim();
     const releaseNum = Number(ghReleaseId.trim());
@@ -148,7 +217,13 @@ export function InstanceForm({
           s3Endpoint.trim() ||
           s3AccessKey.trim() ||
           ghOwner.trim() ||
-          ghToken.trim(),
+          ghToken.trim() ||
+          dcWebhook.trim() ||
+          dcBotToken.trim() ||
+          hfToken.trim() ||
+          hfRepo.trim() ||
+          davUrl.trim() ||
+          davToken.trim(),
         );
         const payload: Record<string, unknown> = { name: trimmedName };
         if (hasCredInput) {
@@ -247,8 +322,14 @@ export function InstanceForm({
               }}
               items={[
                 { value: "telegram", label: "Telegram" },
-                { value: "s3", label: "S3 兼容（R2 / MinIO / OSS）" },
+                {
+                  value: "s3",
+                  label: "S3 兼容（Cloudflare R2 / MinIO / OSS）",
+                },
                 { value: "github", label: "GitHub Releases" },
+                { value: "discord", label: "Discord（Webhook / Bot）" },
+                { value: "huggingface", label: "HuggingFace Datasets" },
+                { value: "webdav", label: "WebDAV" },
               ]}
             />
           </>
@@ -443,6 +524,142 @@ export function InstanceForm({
                   placeholder="ghp_..."
                   value={ghToken}
                   onChange={(event) => setGhToken(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+              </>
+            )}
+
+            {currentProvider === "discord" && (
+              <>
+                <label className="field-label" htmlFor="dc-webhook">
+                  Webhook URL（与 Bot 二选一）
+                </label>
+                <input
+                  id="dc-webhook"
+                  type="url"
+                  placeholder="https://discord.com/api/webhooks/..."
+                  value={dcWebhook}
+                  onChange={(event) => setDcWebhook(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+                <label className="field-label" htmlFor="dc-bot">
+                  Bot Token（可选，优先使用 Bot）
+                </label>
+                <input
+                  id="dc-bot"
+                  type="password"
+                  placeholder="MTI..."
+                  value={dcBotToken}
+                  onChange={(event) => setDcBotToken(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+                <label className="field-label" htmlFor="dc-channel">
+                  频道 Channel ID（使用 Bot 时必填）
+                </label>
+                <input
+                  id="dc-channel"
+                  type="text"
+                  placeholder="123456789012345678"
+                  value={dcChannelId}
+                  onChange={(event) => setDcChannelId(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+              </>
+            )}
+
+            {currentProvider === "huggingface" && (
+              <>
+                <label className="field-label" htmlFor="hf-repo">
+                  Datasets 仓库（owner/repo）
+                </label>
+                <input
+                  id="hf-repo"
+                  type="text"
+                  placeholder="username/my-vault"
+                  value={hfRepo}
+                  onChange={(event) => setHfRepo(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+                <label className="field-label" htmlFor="hf-token">
+                  Access Token（需写权限）
+                </label>
+                <input
+                  id="hf-token"
+                  type="password"
+                  placeholder="hf_..."
+                  value={hfToken}
+                  onChange={(event) => setHfToken(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+                <label className="field-label" htmlFor="hf-prefix">
+                  仓库内目录前缀（可选）
+                </label>
+                <input
+                  id="hf-prefix"
+                  type="text"
+                  placeholder="fluxvault"
+                  value={hfPrefix}
+                  onChange={(event) => setHfPrefix(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+              </>
+            )}
+
+            {currentProvider === "webdav" && (
+              <>
+                <label className="field-label" htmlFor="dav-url">
+                  WebDAV 根地址
+                </label>
+                <input
+                  id="dav-url"
+                  type="url"
+                  placeholder="https://dav.example.com/remote.php/dav/files/user"
+                  value={davUrl}
+                  onChange={(event) => setDavUrl(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+                <label className="field-label" htmlFor="dav-user">
+                  用户名（Basic 认证）
+                </label>
+                <input
+                  id="dav-user"
+                  type="text"
+                  placeholder="admin"
+                  value={davUser}
+                  onChange={(event) => setDavUser(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+                <label className="field-label" htmlFor="dav-pass">
+                  密码（Basic 认证）
+                </label>
+                <input
+                  id="dav-pass"
+                  type="password"
+                  placeholder="••••••••"
+                  value={davPass}
+                  onChange={(event) => setDavPass(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+                <label className="field-label" htmlFor="dav-token">
+                  Bearer Token（可选，优先于用户名密码）
+                </label>
+                <input
+                  id="dav-token"
+                  type="password"
+                  placeholder="可选"
+                  value={davToken}
+                  onChange={(event) => setDavToken(event.target.value)}
+                  disabled={mutation.isPending}
+                />
+                <label className="field-label" htmlFor="dav-root">
+                  子目录前缀（可选）
+                </label>
+                <input
+                  id="dav-root"
+                  type="text"
+                  placeholder="fluxvault"
+                  value={davRoot}
+                  onChange={(event) => setDavRoot(event.target.value)}
                   disabled={mutation.isPending}
                 />
               </>

@@ -1,4 +1,3 @@
-import type { ObjectStore } from "../modules/storage/repo";
 import { decryptCredentials } from "../modules/storage/crypto";
 import { ProviderObjects } from "../infra/providers/store";
 
@@ -6,10 +5,12 @@ import { ProviderObjects } from "../infra/providers/store";
 export function createSDKObjects(
   env: Record<string, unknown>,
   secretKey = "",
-): ObjectStore {
+  maxUploadBytes?: number,
+): ProviderObjects {
   return new ProviderObjects(
     (name) => (typeof env[name] === "string" ? env[name] : undefined),
     globalThis.fetch,
     secretKey ? (enc) => decryptCredentials(secretKey, enc) : undefined,
+    maxUploadBytes,
   );
 }

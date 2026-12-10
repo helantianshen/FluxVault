@@ -16,10 +16,12 @@ export interface Bindings {
   NODE_KEY?: string;
   MOCK_NODE_KEY?: string;
   DB?: D1Database;
+  ASSETS?: Fetcher;
   JWT_SECRET: string;
-  ALLOWED_ORIGIN: string;
+  ALLOWED_ORIGIN?: string;
   ADMIN_HOST?: string;
   PUBLIC_HOST?: string;
+  MAX_UPLOAD_MIB?: string;
 }
 /** 校验本地凭据后组装共享仓储、业务服务和演示数据 */
 export async function createMock(env: Bindings) {
@@ -68,7 +70,7 @@ export async function createMock(env: Bindings) {
       instances,
       keys: new Keys(repo),
       auth,
-      allowedOrigin: env.ALLOWED_ORIGIN,
+      allowedOrigin: env.ALLOWED_ORIGIN ?? "",
     }),
     repo,
     objects,

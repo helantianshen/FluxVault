@@ -14,12 +14,18 @@ const telegramCloudMaxBytes int64 = 20 << 20
 // SecretResolver 按名称读取运行配置，找不到时返回 false
 type SecretResolver func(string) (string, bool)
 
+type PartRef struct {
+	Key  string `json:"key"`
+	Size int64  `json:"size"`
+}
+
 type remoteLocator struct {
-	Version  int    `json:"v"`
-	Provider string `json:"provider"`
-	Instance string `json:"instance"`
-	Target   string `json:"target"`
-	Key      string `json:"key"`
+	Version  int       `json:"v"`
+	Provider string    `json:"provider"`
+	Instance string    `json:"instance"`
+	Target   string    `json:"target"`
+	Key      string    `json:"key,omitempty"`
+	Parts    []PartRef `json:"parts,omitempty"`
 }
 
 type adapter interface {

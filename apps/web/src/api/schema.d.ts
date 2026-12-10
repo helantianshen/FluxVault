@@ -55,6 +55,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/uploads/init": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 初始化分片上传会话 */
+        post: operations["adminInitChunkUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/uploads/{id}/chunks/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 上传单个分片 */
+        put: operations["adminUploadChunk"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/uploads/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 完成分片上传并生成文件记录 */
+        post: operations["adminCompleteChunkUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/uploads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 取消分片上传 */
+        delete: operations["adminAbortChunkUpload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/uploads/url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 通过远程 URL 拉取并上传文件 */
+        post: operations["adminUploadFromUrl"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/files": {
         parameters: {
             query?: never;
@@ -478,7 +563,7 @@ export interface components {
             /** @enum {string} */
             backend: "go" | "worker-ts";
             version: string;
-            /** @description API 单文件上限（字节），存储实例可有更低的限制 */
+            /** @description API 单文件直传上限（字节），0 表示不限制，存储实例可有更低的限制 */
             max_file_bytes: number;
             /**
              * @description mock 总量限制；持久化模式为 null，实际容量由 Provider 决定
@@ -493,7 +578,7 @@ export interface components {
             id: string;
             name: string;
             /** @enum {string} */
-            provider: "s3" | "telegram" | "github";
+            provider: "s3" | "telegram" | "github" | "discord" | "huggingface" | "webdav";
             private_supported: boolean;
             secret_ref: string;
             enabled: boolean;
@@ -507,7 +592,7 @@ export interface components {
         CreateInstance: {
             name: string;
             /** @enum {string} */
-            provider: "s3" | "telegram" | "github";
+            provider: "s3" | "telegram" | "github" | "discord" | "huggingface" | "webdav";
             /** @description 实例是否具备真实私有访问能力。mock 仅模拟此策略，真实接入时必须核验上游权限。 */
             private_supported: boolean;
             secret_ref?: string;
@@ -667,6 +752,154 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminInitChunkUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    instance_id: string;
+                    file_name: string;
+                    content_type: string;
+                    total_size: number;
+                    total_chunks: number;
+                    chunk_size?: number;
+                    /** @enum {string} */
+                    visibility?: "public" | "private";
+                    folder_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 分片上传会话已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        upload_id: string;
+                        chunk_size: number;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminUploadChunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description 分片已上传 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        index: number;
+                        size: number;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminCompleteChunkUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["File"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminAbortChunkUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 分片上传已取消 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    adminUploadFromUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uri */
+                    url: string;
+                    /** Format: uuid */
+                    instance_id: string;
+                    file_name?: string;
+                    /** @enum {string} */
+                    visibility?: "public" | "private";
+                    folder_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description 文件已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["File"];
+                };
             };
             default: components["responses"]["Error"];
         };
