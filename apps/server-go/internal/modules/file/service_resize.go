@@ -28,6 +28,13 @@ func hasAlphaTransparency(img *image.NRGBA) bool {
 }
 
 func resizePreview(data []byte, contentType string, edge int) ([]byte, string, error) {
+	// AVIF / SVG / ICO 交由浏览器原生解码；GIF 详情图保留原始动画
+	switch {
+	case contentType == "image/avif", contentType == "image/svg+xml", contentType == "image/x-icon":
+		return data, contentType, nil
+	case contentType == "image/gif" && edge > 200:
+		return data, contentType, nil
+	}
 	unavailable := fault.New("preview_unavailable", "无法生成缩略预览，请下载原图查看")
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width < 1 || config.Height < 1 {

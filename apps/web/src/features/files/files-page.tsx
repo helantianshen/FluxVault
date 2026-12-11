@@ -101,6 +101,13 @@ export function FilesPage() {
   const [state, setState] = useState("");
   const [instanceID, setInstanceID] = useState("");
   const [visibility, setVisibility] = useState("");
+  const [sortMode, setSortMode] = useState(() => {
+    try {
+      return localStorage.getItem("fluxvault.file-sort") || "created_desc";
+    } catch {
+      return "created_desc";
+    }
+  });
   const [offset, setOffset] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
@@ -192,6 +199,7 @@ export function FilesPage() {
   if (state) params.set("state", state);
   if (instanceID) params.set("instance_id", instanceID);
   if (visibility) params.set("visibility", visibility);
+  if (sortMode && sortMode !== "created_desc") params.set("sort", sortMode);
   if (!query) {
     params.set("folder_id", currentFolder ? currentFolder.folderId : "root");
   }
@@ -809,6 +817,27 @@ export function FilesPage() {
             { value: "public", label: "公开" },
           ]}
         />
+        <Select
+          label="排序方式"
+          value={sortMode}
+          onValueChange={(value) => {
+            setSortMode(value);
+            setOffset(0);
+            try {
+              localStorage.setItem("fluxvault.file-sort", value);
+            } catch {
+              /* 禁用存储时仅本次生效 */
+            }
+          }}
+          items={[
+            { value: "created_desc", label: "上传时间（新→旧）" },
+            { value: "created_asc", label: "上传时间（旧→新）" },
+            { value: "name_asc", label: "名称（A→Z）" },
+            { value: "name_desc", label: "名称（Z→A）" },
+            { value: "size_desc", label: "大小（大→小）" },
+            { value: "size_asc", label: "大小（小→大）" },
+          ]}
+        />
         <button
           className="icon-button"
           aria-label="刷新列表"
@@ -1390,7 +1419,16 @@ export function FilesPage() {
                 </div>
               ) : (
                 <span>
-                  按上传时间排序
+                  {
+                    {
+                      created_desc: "按上传时间排序（新→旧）",
+                      created_asc: "按上传时间排序（旧→新）",
+                      name_asc: "按名称排序（A→Z）",
+                      name_desc: "按名称排序（Z→A）",
+                      size_desc: "按大小排序（大→小）",
+                      size_asc: "按大小排序（小→大）",
+                    }[sortMode]
+                  }
                   <ArrowDownWideNarrow />
                 </span>
               )}

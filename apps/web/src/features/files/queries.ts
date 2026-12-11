@@ -163,9 +163,27 @@ export function useMultiFiles(
         throw new Error("所有已连接节点均无法读取文件列表");
       }
 
-      merged.sort(
-        (a, b) => Date.parse(b.file.created_at) - Date.parse(a.file.created_at),
-      );
+      const sortMode = params.get("sort") ?? "created_desc";
+      merged.sort((a, b) => {
+        switch (sortMode) {
+          case "created_asc":
+            return (
+              Date.parse(a.file.created_at) - Date.parse(b.file.created_at)
+            );
+          case "name_asc":
+            return a.file.name.localeCompare(b.file.name, "zh-CN");
+          case "name_desc":
+            return b.file.name.localeCompare(a.file.name, "zh-CN");
+          case "size_desc":
+            return b.file.size - a.file.size;
+          case "size_asc":
+            return a.file.size - b.file.size;
+          default:
+            return (
+              Date.parse(b.file.created_at) - Date.parse(a.file.created_at)
+            );
+        }
+      });
       mergedFolders.sort((a, b) =>
         a.folder.name.localeCompare(b.folder.name, "zh-CN"),
       );

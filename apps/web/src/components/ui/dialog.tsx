@@ -20,7 +20,17 @@ export function Dialog({
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
       <Primitive.Portal>
         <Primitive.Overlay className="dialog-overlay" />
-        <Primitive.Content className={`dialog-content ${className}`}>
+        <Primitive.Content
+          className={`dialog-content ${className}`}
+          onInteractOutside={(event) => {
+            // 全屏图片查看器叠在弹窗之上，与其交互不应关闭底层弹窗
+            const target = event.target as Element | null;
+            if (target?.closest?.(".fv-viewer")) event.preventDefault();
+          }}
+          onEscapeKeyDown={(event) => {
+            if (document.querySelector(".fv-viewer")) event.preventDefault();
+          }}
+        >
           <div className="dialog-heading">
             <div>
               <Primitive.Title>{title}</Primitive.Title>

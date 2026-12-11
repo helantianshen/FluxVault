@@ -107,8 +107,18 @@ func (r *fileRepository) ListFiles(ctx context.Context, f file.Filter) (file.Pag
 		}
 	}
 	where := " FROM files WHERE " + strings.Join(clauses, " AND ")
+	orderBy := map[string]string{
+		"created_asc": "created_at ASC,id ASC",
+		"name_asc":    "name COLLATE NOCASE ASC,id ASC",
+		"name_desc":   "name COLLATE NOCASE DESC,id DESC",
+		"size_desc":   "size DESC,id DESC",
+		"size_asc":    "size ASC,id ASC",
+	}[f.Sort]
+	if orderBy == "" {
+		orderBy = "created_at DESC,id DESC"
+	}
 	paged := append(append([]any{}, params...), f.Limit, f.Offset)
-	results, err := r.execute(ctx, statement{"SELECT count(*) AS Total" + where, params}, statement{"SELECT " + fileColumns + where + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?", paged})
+	results, err := r.execute(ctx, statement{"SELECT count(*) AS Total" + where, params}, statement{"SELECT " + fileColumns + where + " ORDER BY " + orderBy + " LIMIT ? OFFSET ?", paged})
 	if err != nil {
 		return file.Page{}, err
 	}

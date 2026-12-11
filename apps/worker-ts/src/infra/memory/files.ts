@@ -31,10 +31,34 @@ export function filesRepository(state: MemoryState): FileRepository {
               : !f.folderID || file.folderID === f.folderID) &&
             file.name.toLowerCase().includes(f.q.toLowerCase()),
         )
-        .sort(
-          (a, b) =>
-            b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
-        );
+        .sort((a, b) => {
+          switch (f.sort) {
+            case "created_asc":
+              return (
+                a.createdAt.localeCompare(b.createdAt) ||
+                a.id.localeCompare(b.id)
+              );
+            case "name_asc":
+              return (
+                a.name.toLowerCase().localeCompare(b.name.toLowerCase()) ||
+                a.id.localeCompare(b.id)
+              );
+            case "name_desc":
+              return (
+                b.name.toLowerCase().localeCompare(a.name.toLowerCase()) ||
+                b.id.localeCompare(a.id)
+              );
+            case "size_desc":
+              return b.size - a.size || b.id.localeCompare(a.id);
+            case "size_asc":
+              return a.size - b.size || a.id.localeCompare(b.id);
+            default:
+              return (
+                b.createdAt.localeCompare(a.createdAt) ||
+                b.id.localeCompare(a.id)
+              );
+          }
+        });
       return {
         items: structuredClone(items.slice(f.offset, f.offset + f.limit)),
         total: items.length,

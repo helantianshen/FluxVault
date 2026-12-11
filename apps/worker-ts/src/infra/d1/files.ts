@@ -100,10 +100,19 @@ export function filesRepository(db: Database): FileRepository {
         params.push(f.folderID);
       }
       const where = ` FROM files WHERE ${clauses.join(" AND ")}`;
+      const orderBy =
+        {
+          created_desc: "created_at DESC,id DESC",
+          created_asc: "created_at ASC,id ASC",
+          name_asc: "name COLLATE NOCASE ASC,id ASC",
+          name_desc: "name COLLATE NOCASE DESC,id DESC",
+          size_desc: "size DESC,id DESC",
+          size_asc: "size ASC,id ASC",
+        }[f.sort ?? "created_desc"] ?? "created_at DESC,id DESC";
       const results = await db.batch([
         { sql: `SELECT count(*) AS total${where}`, params },
         {
-          sql: `SELECT ${columns}${where} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,
+          sql: `SELECT ${columns}${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
           params: [...params, f.limit, f.offset],
         },
       ]);

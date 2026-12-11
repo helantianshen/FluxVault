@@ -109,7 +109,7 @@ func (s *Service) Upload(ctx context.Context, p identity.Principal, cmd UploadIn
 	}
 	sharePath := "/api/v1/files/" + f.ID + "/content"
 	switch f.ContentType {
-	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp":
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/avif":
 		if parsed, parseErr := uuid.Parse(f.ID); parseErr == nil {
 			sharePath = "/i/" + base64.RawURLEncoding.EncodeToString(parsed[:])
 		}

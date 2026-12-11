@@ -1014,6 +1014,8 @@ export interface operations {
                 limit?: number;
                 /** @description offset */
                 offset?: number;
+                /** @description 排序方式 */
+                sort?: "created_desc" | "created_asc" | "name_asc" | "name_desc" | "size_desc" | "size_asc";
             };
             header?: never;
             path?: never;

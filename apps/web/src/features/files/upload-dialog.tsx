@@ -385,11 +385,13 @@ export function UploadDialog({
         updateQueueItem(i, { status: "uploading", error: undefined });
         const contentType =
           file.type ||
-          (/\.heic$/i.test(file.name)
-            ? "image/heic"
-            : /\.heif$/i.test(file.name)
-              ? "image/heif"
-              : "application/octet-stream");
+          (/\.avif$/i.test(file.name)
+            ? "image/avif"
+            : /\.heic$/i.test(file.name)
+              ? "image/heic"
+              : /\.heif$/i.test(file.name)
+                ? "image/heif"
+                : "application/octet-stream");
 
         setProgress({
           index: step + 1,

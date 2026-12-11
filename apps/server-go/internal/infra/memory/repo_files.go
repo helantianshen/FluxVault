@@ -67,10 +67,35 @@ func (s *fileRepository) ListFiles(_ context.Context, filter file.Filter) (file.
 		items = append(items, f)
 	}
 	sort.Slice(items, func(i, j int) bool {
-		if items[i].CreatedAt.Equal(items[j].CreatedAt) {
-			return items[i].ID > items[j].ID
+		a, b := items[i], items[j]
+		switch filter.Sort {
+		case "created_asc":
+			if a.CreatedAt.Equal(b.CreatedAt) {
+				return a.ID < b.ID
+			}
+			return a.CreatedAt.Before(b.CreatedAt)
+		case "name_asc", "name_desc":
+			an, bn := strings.ToLower(a.Name), strings.ToLower(b.Name)
+			if an == bn {
+				return a.ID < b.ID
+			}
+			if filter.Sort == "name_asc" {
+				return an < bn
+			}
+			return an > bn
+		case "size_desc", "size_asc":
+			if a.Size == b.Size {
+				return a.ID < b.ID
+			}
+			if filter.Sort == "size_asc" {
+				return a.Size < b.Size
+			}
+			return a.Size > b.Size
 		}
-		return items[i].CreatedAt.After(items[j].CreatedAt)
+		if a.CreatedAt.Equal(b.CreatedAt) {
+			return a.ID > b.ID
+		}
+		return a.CreatedAt.After(b.CreatedAt)
 	})
 	total := len(items)
 	start, end := filter.Params.Bounds(total)

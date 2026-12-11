@@ -30,6 +30,16 @@ export const fileFilterSchema = z.strictObject({
     .transform(Number)
     .pipe(z.number().int().min(0).max(100000))
     .default(0),
+  sort: z
+    .enum([
+      "created_desc",
+      "created_asc",
+      "name_asc",
+      "name_desc",
+      "size_desc",
+      "size_asc",
+    ])
+    .default("created_desc"),
 });
 export const moveFileSchema = z.strictObject({
   name: z.string().optional(),

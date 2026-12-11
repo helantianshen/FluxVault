@@ -44,8 +44,12 @@ type Filter struct {
 	InstanceID string
 	FolderID   string
 	OwnerID    string
+	Sort       string
 	pagination.Params
 }
+
+// FileSorts 列出允许的文件排序方式
+var FileSorts = []string{"", "created_desc", "created_asc", "name_asc", "name_desc", "size_desc", "size_asc"}
 
 // Page 携带文件列表与分页元数据
 type Page = pagination.Page[File]

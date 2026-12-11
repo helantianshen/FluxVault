@@ -162,6 +162,7 @@ export function fileRoutes(
       visibility: f.visibility,
       instanceID: f.instance_id,
       folderID: f.folder_id,
+      sort: f.sort,
       limit: f.limit,
       offset: f.offset,
     });

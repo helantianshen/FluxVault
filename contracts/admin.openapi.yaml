@@ -453,6 +453,14 @@ paths:
             minimum: 0
             maximum: 100000
             default: 0
+        - name: sort
+          in: query
+          required: false
+          description: 排序方式
+          schema:
+            type: string
+            enum: [created_desc, created_asc, name_asc, name_desc, size_desc, size_asc]
+            default: created_desc
     post:
       operationId: adminUploadFile
       summary: 代理上传文件

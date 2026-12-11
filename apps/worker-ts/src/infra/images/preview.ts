@@ -93,11 +93,20 @@ export async function imagePreview(
       "image/webp",
       "image/avif",
       "image/bmp",
+      "image/svg+xml",
+      "image/x-icon",
     ].includes(type)
   )
     throw new Fault(
       "preview_unavailable",
       `实际格式：${type}，暂不支持预览，请下载查看`,
     );
-  return edge ? resizePreview(bytes, type, edge) : { bytes, type };
+  // AVIF / SVG / ICO 交由浏览器原生解码；GIF 详情图保留原始动画
+  if (
+    !edge ||
+    ["image/avif", "image/svg+xml", "image/x-icon"].includes(type) ||
+    (type === "image/gif" && edge > 200)
+  )
+    return { bytes, type };
+  return resizePreview(bytes, type, edge);
 }

@@ -130,11 +130,11 @@ func (h *Handler) List(c *gin.Context) {
 
 // filter 读取文件筛选条件并校验十进制分页范围，返回协议层错误而非截断输入
 func filter(c *gin.Context) (Filter, bool) {
-	f := Filter{Query: c.Query("q"), State: c.Query("state"), Visibility: c.Query("visibility"), InstanceID: c.Query("instance_id"), FolderID: c.Query("folder_id"), Params: pagination.Default()}
-	if !httpx.ValidQuery(c, "q", "state", "visibility", "instance_id", "folder_id", "limit", "offset") {
+	f := Filter{Query: c.Query("q"), State: c.Query("state"), Visibility: c.Query("visibility"), InstanceID: c.Query("instance_id"), FolderID: c.Query("folder_id"), Sort: c.Query("sort"), Params: pagination.Default()}
+	if !httpx.ValidQuery(c, "q", "state", "visibility", "instance_id", "folder_id", "sort", "limit", "offset") {
 		return f, false
 	}
-	if len(f.Query) > 50 || !slices.Contains([]string{"", "pending", "ready", "deleting"}, f.State) || !slices.Contains([]string{"", "private", "public"}, f.Visibility) {
+	if len(f.Query) > 50 || !slices.Contains([]string{"", "pending", "ready", "deleting"}, f.State) || !slices.Contains([]string{"", "private", "public"}, f.Visibility) || !slices.Contains(FileSorts, f.Sort) {
 		httpx.Error(c, ErrFilter)
 		return f, false
 	}

@@ -43,6 +43,13 @@ export function shareStatus(share: Share, now = new Date()): ShareStatus {
     return "expired";
   return "active";
 }
+export type FileSort =
+  | "created_desc"
+  | "created_asc"
+  | "name_asc"
+  | "name_desc"
+  | "size_desc"
+  | "size_asc";
 export interface FileFilter {
   q: string;
   state?: FileState;
@@ -50,6 +57,7 @@ export interface FileFilter {
   instanceID?: string;
   folderID?: string;
   ownerID?: string;
+  sort?: FileSort;
   limit: number;
   offset: number;
 }

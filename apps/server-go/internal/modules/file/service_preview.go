@@ -29,7 +29,7 @@ func (*Service) Preview(body io.Reader) ([]byte, string, error) {
 	}
 	typeName := imageType(data)
 	switch typeName {
-	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp":
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp", "image/svg+xml", "image/x-icon":
 		return data, typeName, nil
 	case "":
 		return nil, "", ErrUnknownPreview

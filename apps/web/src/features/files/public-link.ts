@@ -67,6 +67,9 @@ export function publicImageLink(
       "image/gif",
       "image/webp",
       "image/bmp",
+      "image/avif",
+      "image/svg+xml",
+      "image/x-icon",
     ].includes(file.content_type)
   )
     return null;

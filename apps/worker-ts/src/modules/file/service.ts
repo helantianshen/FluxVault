@@ -66,6 +66,7 @@ export class Files {
         "image/gif",
         "image/webp",
         "image/bmp",
+        "image/avif",
       ].includes(file.contentType)
     ) {
       const hex = file.id.replaceAll("-", "");

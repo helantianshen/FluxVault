@@ -14,9 +14,9 @@ export function FileThumbnail({
   if (
     file.state !== "ready" ||
     !(
-      /^(image\/(jpeg|png|gif|webp|bmp)|image\/x-ms-bmp)$/.test(
+      /^(image\/(jpeg|png|gif|webp|bmp|avif|svg\+xml|x-icon)|image\/x-ms-bmp)$/.test(
         file.content_type,
-      ) || /\.(jpe?g|png|gif|webp|bmp)$/i.test(file.name)
+      ) || /\.(jpe?g|png|gif|webp|bmp|avif|svg|ico)$/i.test(file.name)
     )
   )
     return <FileIcon file={file} />;
