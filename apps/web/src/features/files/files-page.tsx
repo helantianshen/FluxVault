@@ -108,6 +108,14 @@ export function FilesPage() {
       return "created_desc";
     }
   });
+  const [pageSize, setPageSize] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem("fluxvault.files.pageSize"));
+      return saved === 50 || saved === 100 ? saved : 20;
+    } catch {
+      return 20;
+    }
+  });
   const [offset, setOffset] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
@@ -194,7 +202,10 @@ export function FilesPage() {
       ? connectedNodes.filter((item) => item.node.id === nodeFilter)
       : connectedNodes;
 
-  const params = new URLSearchParams({ limit: "20", offset: String(offset) });
+  const params = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String(offset),
+  });
   if (query) params.set("q", query);
   if (state) params.set("state", state);
   if (instanceID) params.set("instance_id", instanceID);
@@ -208,9 +219,9 @@ export function FilesPage() {
   const total = result.data?.total;
   useEffect(() => {
     if (!result.isSuccess || result.isFetching || total === undefined) return;
-    const lastOffset = Math.max(0, Math.ceil(total / 20) - 1) * 20;
+    const lastOffset = Math.max(0, Math.ceil(total / pageSize) - 1) * pageSize;
     setOffset((current) => Math.min(current, lastOffset));
-  }, [total, result.isSuccess, result.isFetching]);
+  }, [total, pageSize, result.isSuccess, result.isFetching]);
 
   const visibleItems = result.data?.items ?? [];
   const selectedItems = visibleItems.filter((item) =>
@@ -1393,26 +1404,52 @@ export function FilesPage() {
               />
             )}
             <div className="table-footer">
-              <span>
-                显示 {result.data.items.length} 个文件，共 {result.data.total}{" "}
-                个
-              </span>
-              {result.data.total > 20 ? (
+              <div className="table-footer-left">
+                <span>
+                  显示 {result.data.items.length} 个文件，共 {result.data.total}{" "}
+                  个
+                </span>
+                <label className="page-size-picker">
+                  <span>每页</span>
+                  <select
+                    aria-label="每页显示数量"
+                    value={pageSize}
+                    onChange={(event) => {
+                      const next = Number(event.target.value);
+                      setPageSize(next);
+                      setOffset(0);
+                      try {
+                        localStorage.setItem(
+                          "fluxvault.files.pageSize",
+                          String(next),
+                        );
+                      } catch {
+                        /* 忽略存储受限 */
+                      }
+                    }}
+                  >
+                    <option value={20}>20 条</option>
+                    <option value={50}>50 条</option>
+                    <option value={100}>100 条</option>
+                  </select>
+                </label>
+              </div>
+              {result.data.total > pageSize ? (
                 <div className="pagination">
                   <button
                     aria-label="上一页"
                     className="icon-button"
                     disabled={offset === 0}
-                    onClick={() => setOffset(Math.max(0, offset - 20))}
+                    onClick={() => setOffset(Math.max(0, offset - pageSize))}
                   >
                     <ChevronLeft />
                   </button>
-                  <span>{Math.floor(offset / 20) + 1}</span>
+                  <span>{Math.floor(offset / pageSize) + 1}</span>
                   <button
                     aria-label="下一页"
                     className="icon-button"
-                    disabled={offset + 20 >= result.data.total}
-                    onClick={() => setOffset(offset + 20)}
+                    disabled={offset + pageSize >= result.data.total}
+                    onClick={() => setOffset(offset + pageSize)}
                   >
                     <ChevronRight />
                   </button>

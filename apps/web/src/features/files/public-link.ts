@@ -59,19 +59,19 @@ export function publicImageLink(
   publicOrigin: string,
 ): string | null {
   const link = publicFileLink(file, publicOrigin);
-  if (
-    !link ||
-    ![
+  const isImage =
+    [
       "image/jpeg",
       "image/png",
       "image/gif",
       "image/webp",
       "image/bmp",
+      "image/x-ms-bmp",
       "image/avif",
       "image/svg+xml",
       "image/x-icon",
-    ].includes(file.content_type)
-  )
-    return null;
+    ].includes(file.content_type) ||
+    /\.(jpe?g|png|gif|webp|bmp|avif|svg|ico)$/i.test(file.name);
+  if (!link || !isImage) return null;
   return link.replace(/\/content$/, "/preview/detail");
 }

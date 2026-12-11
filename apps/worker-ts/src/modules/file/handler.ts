@@ -78,12 +78,7 @@ export function fileRoutes(
     );
     if (!preview)
       throw new Fault("preview_unavailable", "当前后端不支持图片预览");
-    const cache =
-      publicCache &&
-      file.visibility === "public" &&
-      typeof caches !== "undefined"
-        ? caches.default
-        : undefined;
+    const cache = typeof caches !== "undefined" ? caches.default : undefined;
     const etag = `"${file.id}-${file.updatedAt}-${variant ?? "original"}"`;
     const cacheControl =
       publicCache && file.visibility === "public"
@@ -99,13 +94,15 @@ export function fileRoutes(
         },
       });
     }
-    const key = new URL(c.req.url);
-    key.search = "";
-    key.searchParams.set("version", `image-v1:${file.updatedAt}`);
-    const cached = await cache?.match(key.toString()).catch(() => undefined);
+    const reqUrl = new URL(c.req.url);
+    const cacheKeyUrl = `https://${reqUrl.host}/__fv_preview_cache/${encodeURIComponent(file.id)}/${variant ?? "original"}?v=${encodeURIComponent(file.updatedAt)}`;
+    const cached = await cache?.match(cacheKeyUrl).catch(() => undefined);
     let response: Response;
-    if (cached) response = new Response(cached.body, cached);
-    else {
+    if (cached) {
+      response = new Response(cached.body, cached);
+      response.headers.set("ETag", etag);
+      response.headers.set("Cache-Control", cacheControl);
+    } else {
       // 缩图缓存仍在身份、权限和文件状态检查之后，仅留在当前 isolate。
       const resizeKey = `${file.id}:${file.updatedAt}:${variant}`;
       let saved = edge ? resized.get(resizeKey) : undefined;
@@ -147,11 +144,10 @@ export function fileRoutes(
         const stored = response.clone();
         stored.headers.set("Cache-Control", "public, max-age=3600");
         c.executionCtx.waitUntil(
-          cache.put(key.toString(), stored).catch(() => {}),
+          cache.put(cacheKeyUrl, stored).catch(() => {}),
         );
       }
     }
-    response.headers.set("Cache-Control", "no-store");
     return response;
   });
   app.get("/files", required, async (c) => {
