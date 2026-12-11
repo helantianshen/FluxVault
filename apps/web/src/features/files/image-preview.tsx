@@ -440,13 +440,13 @@ function ImageViewer({
   onClose: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const [original, setOriginal] = useState(false);
   const [url, setURL] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
-  const [scale, setScale] = useState(1);
+  const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const [rotate, setRotate] = useState(0);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const dragStart = useRef<{
@@ -482,15 +482,33 @@ function ImageViewer({
   }, [client, file.id, original]);
 
   const reset = useCallback(() => {
-    setScale(1);
     setRotate(0);
-    setOffset({ x: 0, y: 0 });
+    setView({ scale: 1, x: 0, y: 0 });
   }, []);
-  const zoom = useCallback((factor: number) => {
-    setScale((prev) =>
-      Math.min(10, Math.max(0.2, Number((prev * factor).toFixed(3)))),
-    );
-  }, []);
+  const zoom = useCallback(
+    (factor: number, clientX?: number, clientY?: number) => {
+      setView((prev) => {
+        const nextScale = Math.min(
+          10,
+          Math.max(0.2, Number((prev.scale * factor).toFixed(3))),
+        );
+        if (nextScale === prev.scale) return prev;
+        const ratio = nextScale / prev.scale;
+        const rect = stageRef.current?.getBoundingClientRect();
+        if (!rect || clientX === undefined || clientY === undefined) {
+          return { scale: nextScale, x: prev.x * ratio, y: prev.y * ratio };
+        }
+        const dx = clientX - (rect.left + rect.width / 2);
+        const dy = clientY - (rect.top + rect.height / 2);
+        return {
+          scale: nextScale,
+          x: dx - ratio * (dx - prev.x),
+          y: dy - ratio * (dy - prev.y),
+        };
+      });
+    },
+    [],
+  );
 
   const toggleFullscreen = useCallback(() => {
     const el = rootRef.current as
@@ -618,6 +636,7 @@ function ImageViewer({
       </div>
 
       <div
+        ref={stageRef}
         className={`fv-viewer-stage ${dragging ? "is-dragging" : ""}`}
         onClick={(event) => {
           const fromBackdrop = backdropDownRef.current;
@@ -626,7 +645,11 @@ function ImageViewer({
         }}
         onWheel={(event) => {
           if (!loaded) return;
-          zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15);
+          zoom(
+            event.deltaY < 0 ? 1.15 : 1 / 1.15,
+            event.clientX,
+            event.clientY,
+          );
         }}
         onPointerDown={(event) => {
           backdropDownRef.current = event.target === event.currentTarget;
@@ -638,17 +661,18 @@ function ImageViewer({
           dragStart.current = {
             x: event.clientX,
             y: event.clientY,
-            ox: offset.x,
-            oy: offset.y,
+            ox: view.x,
+            oy: view.y,
           };
         }}
         onPointerMove={(event) => {
           const start = dragStart.current;
           if (!start) return;
-          setOffset({
+          setView((prev) => ({
+            ...prev,
             x: start.ox + (event.clientX - start.x),
             y: start.oy + (event.clientY - start.y),
-          });
+          }));
         }}
         onPointerUp={(event) => {
           if (!dragStart.current) return;
@@ -661,10 +685,10 @@ function ImageViewer({
           dragStart.current = null;
           setDragging(false);
         }}
-        onDoubleClick={() => {
+        onDoubleClick={(event) => {
           if (!loaded) return;
-          if (scale !== 1 || offset.x || offset.y || rotate % 360) reset();
-          else setScale(2);
+          if (view.scale !== 1 || view.x || view.y || rotate % 360) reset();
+          else zoom(2, event.clientX, event.clientY);
         }}
       >
         {error ? (
@@ -687,7 +711,7 @@ function ImageViewer({
                 onLoad={() => setLoaded(true)}
                 onError={() => setError("图片无法解码，请尝试下载原图查看")}
                 style={{
-                  transform: `translate(${offset.x}px, ${offset.y}px) rotate(${rotate}deg) scale(${scale})`,
+                  transform: `translate(${view.x}px, ${view.y}px) rotate(${rotate}deg) scale(${view.scale})`,
                   transition: dragging ? "none" : "transform 0.18s ease",
                 }}
               />
@@ -706,7 +730,7 @@ function ImageViewer({
           <ZoomOut />
         </button>
         <span className="fv-viewer-zoom" title="双击图片或按 0 重置">
-          {Math.round(scale * 100)}%
+          {Math.round(view.scale * 100)}%
         </span>
         <button
           type="button"
