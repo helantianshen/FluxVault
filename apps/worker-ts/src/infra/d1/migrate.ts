@@ -114,6 +114,32 @@ async function columnNames(
 
 /** 幂等初始化或升级 D1 表结构，省去手动执行 wrangler d1 migrations apply */
 export async function ensureD1Schema(db: D1Database): Promise<void> {
+  // 已部署的数据库只读检查一次，避免每个冷启动串行提交建表和建索引语句
+  const current = await db
+    .prepare(
+      `
+    SELECT
+      (SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN (
+        'administrators','api_keys','storage_instances','console_users','folders',
+        'files','shares','upload_sessions','upload_chunks')) = 9
+      AND (SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN (
+        'idx_console_users_active_name','idx_folders_parent_name','idx_shares_code',
+        'idx_shares_created','idx_files_owner_created','idx_files_instance_created',
+        'idx_files_state_created','idx_files_created','idx_files_console_owner',
+        'idx_files_folder_created')) = 10
+      AND (SELECT count(*) FROM pragma_table_info('files')
+        WHERE name IN ('name_search','owner_user_id','folder_id')) = 3
+      AND (SELECT count(*) FROM pragma_table_info('console_users')
+        WHERE name IN ('scopes_json','allowed_instances_json','instance_scopes_json','disabled')) = 4
+      AND EXISTS (SELECT 1 FROM pragma_table_info('shares') WHERE name = 'allow_video_play')
+      AND EXISTS (SELECT 1 FROM pragma_table_info('storage_instances') WHERE name = 'credentials_enc')
+      AND EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'storage_instances' AND instr(sql, '''discord'''))
+      AS ready
+  `,
+    )
+    .first<number>("ready");
+  if (current === 1) return;
+
   for (const sql of BASE_STATEMENTS) {
     await db.prepare(sql).run();
   }

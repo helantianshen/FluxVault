@@ -173,7 +173,6 @@ export async function createPersistent(env: Bindings) {
       instances,
       keys: new Keys(repo),
       auth,
-      allowedOrigin: env.ALLOWED_ORIGIN?.trim() ?? "",
       publicOrigin: env.PUBLIC_HOST?.trim()
         ? `https://${env.PUBLIC_HOST.trim()}`
         : undefined,

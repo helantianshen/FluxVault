@@ -70,7 +70,6 @@ export async function createMock(env: Bindings) {
       instances,
       keys: new Keys(repo),
       auth,
-      allowedOrigin: env.ALLOWED_ORIGIN ?? "",
     }),
     repo,
     objects,

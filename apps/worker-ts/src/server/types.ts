@@ -10,7 +10,6 @@ export interface Services {
   instances: Instances;
   keys: Keys;
   auth: AdminAuthenticator;
-  allowedOrigin: string;
   publicOrigin?: string;
   mode?: "mock" | "d1";
   objects?: ProviderObjects;
