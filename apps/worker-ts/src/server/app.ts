@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { galleryShare, imageShare, shareClosedResponse } from "./image-share";
 import { shareStatus } from "../modules/file/model";
-import { cors } from "hono/cors";
 import { ZodError } from "zod";
 import { Fault, notFound } from "../fault";
 import { anonymous } from "../modules/identity/model";
@@ -35,17 +34,6 @@ export function createApp(s: Services) {
     c.header("Cache-Control", "no-store");
     await next();
   });
-  if (s.allowedOrigin) {
-    app.use(
-      "*",
-      cors({
-        origin: s.allowedOrigin,
-        allowHeaders: ["Authorization", "Content-Type"],
-        allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-        exposeHeaders: ["X-Request-ID"],
-      }),
-    );
-  }
   app.onError((error, c) => {
     if (!(error instanceof Fault) && !(error instanceof ZodError)) {
       console.error("Unhandled error:", error);
